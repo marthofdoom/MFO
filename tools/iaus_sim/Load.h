@@ -40,10 +40,10 @@ namespace Sim {
     struct AttackBook {
         J root; Data* d = nullptr; std::map<std::string, const std::vector<AttackRow>*> made;
         bool Open(Data& b, const char* simPath) {
-            if (!g_foeAttack && !g_foeAttackPick && !g_foeBash) return true;
+            if (!g_foeAttack && !g_foeAttackPick && !g_foeBash && !g_hitRule) return true;
             std::string p = simPath; const std::string tail = ".sim.json"; if (p.size() > tail.size() && p.compare(p.size() - tail.size(), tail.size(), tail) == 0) p.replace(p.size() - tail.size(), tail.size(), ".attacks.json");
             std::ifstream f(p); if (f) { std::stringstream ss; ss << f.rdbuf(); const std::string txt = ss.str(); JP jp{ txt }; root = jp.val(); }
-            if (root["attacksSchema"].num(0) < 3) { std::fprintf(stderr, "%s is missing or older than attacksSchema 3: which blows a foe has on this list, and how long they take, is not known (%s). Run extract_attacks.py for this list, or play --ship legacy\n", p.c_str(), FoeLine().c_str()); return false; }
+            if (root["attacksSchema"].num(0) < 3) { std::fprintf(stderr, "%s is missing or older than attacksSchema 3: which blows a foe has on this list, and how long they take, is not known (%s). Run extract_attacks.py for this list, or play --ship legacy\n", p.c_str(), FoeLine().empty() ? "hitRule:engine" : FoeLine().c_str()); return false; }
             d = &b; return true; }
         // His right hand (0 empty, 1 sword, 2 dagger, 3 war axe, 4 mace, 5 greatsword, 6 battle axe or hammer: Weapon::anim) and his left (as the right for two hands, 10 a shield, 0 nothing).
         const std::vector<AttackRow>* For(const ActorSpec& a) {
@@ -142,6 +142,9 @@ namespace Sim {
             x.hpR = static_cast<float>(r["hpR"].num()); x.mpR = static_cast<float>(r["mpR"].num()); x.spR = static_cast<float>(r["spR"].num()); x.unarmed = static_cast<float>(r["unarmed"].num(4));
             x.run = static_cast<float>(r["run"].num(370)); x.mass = static_cast<float>(r["mass"].num(1)); for (const J& bo : r["boosts"].a) x.boosts.emplace_back(static_cast<int>(bo[0].num()), static_cast<int>(bo[1].num()));
             b.races.push_back(std::move(x)); }
+        if (g_hitRule) {   // the blows of a follower: his race and his hands are drawn later, so every pair of hands of every race he may be of
+            std::set<std::string> of; for (const FRace& x : b.races) of.insert(x.edid); for (const auto& kv : b.named) for (const auto& [lv, si] : kv.second) if (si >= 0) of.insert(b.specs[static_cast<std::size_t>(si)].race);
+            for (const std::string& e : of) for (int k = 0; k < 14; ++k) { ActorSpec a; a.race = e; a.melee.anim = k / 2; a.melee.dmg = k / 2 ? 1.0f : 0.0f; a.melee.name = k / 2 ? "hand" : ""; a.shield = k % 2; b.partyRows[e][static_cast<std::size_t>(k)] = attacks.For(a); } }
         const char* cn[3] = { "melee", "ranged", "mage" };
         for (int i = 0; i < 3; ++i) { const J& c = fo["classes"][cn[i]]; FClass& k = b.cls[i];
             if (c.has()) { k.edid = c["edid"].s; for (std::size_t j = 0; j < 18; ++j) k.skillW[j] = static_cast<float>(c["skillW"][j].num()); k.hW = static_cast<float>(c["hW"].num(1)); k.mW = static_cast<float>(c["mW"].num(1)); k.sW = static_cast<float>(c["sW"].num(1)); } }

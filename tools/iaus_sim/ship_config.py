@@ -51,7 +51,7 @@ def is_on(switch):
 
 
 # The foes' rules that read <list>.attacks.json (tools/iaus_sim/Load.h AttackBook::Open). TO ADD ONE: its switch here and there.
-ATTACK_RULES = ("foeAttack", "foeAttackPick", "foeBash")
+ATTACK_RULES = ("foeAttack", "foeAttackPick", "foeBash", "hitRule")
 
 
 def reads_attacks(cfg=None):

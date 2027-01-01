@@ -5913,7 +5913,8 @@ leave `sidestepRoad` shut in the game until `shotHitSec` is filled, or a heal or
 the order he had comes back after it; do not put the step in the pass's rows: `tools/iaus_sim/MoveWorld.h MoveNoteFront` puts the chosen action in front, so K2 must leave the family out there
 (the kernel's own tables already do, `KDecide.h ForPass`). While a step is the running decision his shot loses its momentum and may trade places in the pass's rows: K2 looks whether that moves a held spot.
 K2 also brings the ship switch or the finished model before any round (B1291).
-
+**K2a, 2026-12-31 (feat/k2-model), the simulator's readers are there, nobody fills them in yet (K2b):** `tools/iaus_sim/HitRule.h` `HandReach` (no slack: the factor 1.2 is gone, the lunge is a movement), `FrontOf` (the middle of the
+blow while one is in the air), `BlowHitSec`, `FollowDeg` (below 0: no attack of its fits). They are right only under `hitRule=engine`: under `lab` nobody has a heading that counts. `shotHitSec`, the hold, `noticed`, `closeSpeed` are untouched.
 
 ### MFO-B1284 SEV-2 An archer or mage that merely has him as its target is always worth a step (KSidestep.h:69, KScore.h SidestepStrike). RUN
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
@@ -5980,6 +5981,7 @@ Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
 --list-uses prints the family whatever the road, so about two dozen sidestep knobs a class are probed. The liveness screen drops them (nothing is searched over them, contrary to
 B1261's wording), so the cost is probe fights and noise in the "dead" list. A FROZEN row needs a ship switch for the road; do it with K1's fix or run no round before K2.
 **RULE, 2026-12-31 (text only, stays OPEN until K2):** NO TRAINING ROUND may run on a tree that holds K1 and not K2. K2 brings either the finished model, or a ship switch for the sidestep road with a FROZEN row in `tools/iaus_sim/ship_config.py` that takes the family, its ten `sidestep_*` considerations and the `t.sidestep*` scalars.
+**K2a, 2026-12-31:** the hit rule and the runs are in, the sidestep's switch and FROZEN row are not (K2b). The rule stands: no training round on this tree.
 
 ### MFO-B1292 SEV-4 What the base-against-new fuzz cannot see (fuzz.cpp OldMember). RUN
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
@@ -6199,3 +6201,28 @@ Today `KSidestep.h Open` asks for a bow, a crossbow, a staff or a ranged spell i
 ### MFO-B1327 SEV-4 WITH M3. The engine's own side step while he takes ours
 A follower with a bow or a staff has the engine's own side step (Avoid Threat 0.20 of the human styles) and this step. The owner, 2026-12-31: regular movement is not a dodge, so both may exist and nothing is counted twice.
 **OPEN:** only that the two do not fight over his body: what the engine's side step does to a step of ours that is under way. Found by the coordinator, READ.
+
+### MFO-B1328 SEV-3 The simulator lets him start blows on the way to a PLACE; the game does not
+Found by the author of K2a, RAN (a trace of `RunTest.h`'s place row): under `--position-road strict` a follower on his way back to his place with a foe beside him goes on starting swings, and each roots him and lunges him back; he did not get
+there in 13 s. The game refuses new attacks while a Stand, GoTo or Kite order is Travelling or Returning (`native/apmf/MoveOrderRules.h RefusesAttacks`; melee alone by the comment at `kRunRows`). `StrictWorld.h StrictNoAttack` refuses them for a
+Disengage order, a fear, a run and a regroup only.
+**OPEN.** It moves every number of the strict road, so it is a change of its own, before the strict road is trained on. Not touched here (outside K2a).
+
+### MFO-B1329 SEV-4 WITH F3. The placeholders of K2a
+`Move.h kResidue`: `turnMan` 225, `turnBeast` 300, `turnLarge` 150 (degrees a second), `swingTurnMan` 150, `swingTurnBeast` 300, `swingTurnLarge` 150, `commitMan` / `commitBeast` / `commitLarge` 0.5 (share of the time to the hit frame).
+The base for the turn rates is what Skyrim.esm's movement types give: human one-handed, two-handed and default 180, attacking 120, bow drawn 90, wolf 270, sabre cat 240, bear 180, giant 90 to 120, troll, draugr and spider 180, dragon 34 (READ,
+MOVT rotate-in-place run; the engine multiplies by 1.25). The rows are three kinds of body, the data is per movement type: once F3 says the commitment, read the rate per race from the data instead of from three rows.
+`regroupFreeU` 300 and `regroupFreeSec` 4: the lab's old numbers, to be searched.
+THE LUNGE: under `hitRule=engine` everybody is carried forward by `lungeOut` 60 / `lungeOutPower` 110 / `lungeShare` 0.5, guesses of the strict orders' work that wait for the stand session (`s5-plan.md`). It is the part of the rule that moves the results most
+(a boss on the player: he dies in 79 % instead of 66 %, 66 % without it; iaus-sim-v4.md 44.4). F3 measures it, on foes too: the ground covered from the start of a blow to its hit frame, by kind of body.
+**OPEN.**
+
+### MFO-B1330 SEV-4 Before a run's order is carried the engine moves him, and that is toward the foe
+READ and RAN. A second order within a fight is carried only after `Residue::refileStall` (1.1 s). Until then the simulator lets the engine's combat move him, with his hands held for a quiet run: a flee may so begin with a second of closing in.
+Measured is the gap (hm1), not what the body does in it.
+**OPEN, WITH F2:** the `run.*` rows on the Deck show it: his velocity from the filing to the first carried step, first and second run of a fight.
+
+### MFO-B1331 SEV-5 What the hit rule leaves out
+READ (`melee-hit-and-aim.md`): the aim's copy at the player is 0.1 s old, not 0.25; a rotating attack ignores its attack angle and the extract does not say which attacks are; the actor's scale; the sweep perk; clips with several hit frames; the ray
+hurts nobody who stands in it by chance. A wall or a locked door still stops a blow, which the engine's own pick does not ask.
+**OPEN.**

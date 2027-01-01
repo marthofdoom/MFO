@@ -83,7 +83,7 @@ namespace {
             for (int k = 0; k < 4; ++k) S(drawnSec[k]); for (int k = 0; k < 3; ++k) S(nearOnMeSec[k]); S(drawSpoiled); S(pointBlankShots);
             // sim v3
             S(castPick); S(castFired); S(castNoLos); S(castLofHeld); S(castLofExpired); S(castNotBuilt); S(castDirect); S(castThrash); S(castLost); S(beats); S(beatLof); S(beatNoLos); S(streams); S(castLofSec); S(claimSec); S(streamSec);
-            S(capLaps); S(capDropLaps); S(capStarveLaps); S(capWaived); S(capSum); S(inc); S(incGuard); S(incArc); S(incDown); S(blk); S(brk); S(blkAll); S(brkAll); S(blkNoSp); S(blkSp); S(blkCost); S(ownGuards); S(foeSw); for (std::size_t k = 0; k < 4; ++k) S(foeOn[k]); S(foeNear); for (std::size_t k = 0; k < 3; ++k) S(foeBlow[k]); for (std::size_t k = 0; k < 6; ++k) { S(metN[k]); S(metG[k]); } S(handLostSec); S(handLostDmg); S(reDraws);
+            S(capLaps); S(capDropLaps); S(capStarveLaps); S(capWaived); S(capSum); S(inc); S(incGuard); S(incArc); S(incDown); S(blk); S(brk); S(blkAll); S(brkAll); S(blkNoSp); S(blkSp); S(blkCost); S(ownGuards); S(foeSw); for (std::size_t k = 0; k < 4; ++k) S(foeOn[k]); S(foeNear); for (std::size_t k = 0; k < 3; ++k) S(foeBlow[k]); for (std::size_t p = 0; p < 2; ++p) for (std::size_t k = 0; k < 6; ++k) S(blowEnd[p][k]); for (std::size_t k = 0; k < 6; ++k) { S(metN[k]); S(metG[k]); } S(handLostSec); S(handLostDmg); S(reDraws);
             S(castUnfired); S(castRepeat); S(castDeferred); S(healFullExit); S(unfiredSec); S(capKept); S(selfHealN); S(selfHealLowN); S(healLateN); S(selfHealAtSum); S(healYield); S(firstHitN); S(firstHitSum); S(offPickN); S(offPickDmg); S(offPickCost); S(healPickN); S(healPickSize); S(healPickConc); S(healPickSelf);   // sim mirror batch 11-17
             S(areaUpSec); S(areaFoeSec); S(areaAllySec); S(areaOutSec); S(areaRecast); S(areaOwnCasts); S(strafes);
             if (t.minTgtDist < 1e8) { minTgtSum += t.minTgtDist; ++minTgtN; }
@@ -188,6 +188,9 @@ namespace {
           if (!FoeLine().empty() || g_foeMeter) { const double on = std::max(1e-9, s.foeOn[0] + s.foeOn[1] + s.foeOn[2] + s.foeOn[3]); m["foeSw/min"] = 60.0 * double(s.foeSw) / on;   // FoeAi.h FoeMeter: per minute of a standing foe with a target; whom they were on, share of that time
               static const char* kn[4] = { "foeOn.player%", "foeOn.me%", "foeOn.mate%", "foeOn.summon%" }; for (std::size_t k = 0; k < 4; ++k) m[kn[k]] = 100.0 * s.foeOn[k] / on;
               const double up = on / 60.0, all = std::max(1e-9, double(s.foeBlow[0] + s.foeBlow[1] + s.foeBlow[2])); m["foeBlow/min"] = all / up; m["foeBlow.near/min"] = 60.0 * all / std::max(1e-9, s.foeNear); m["foeBlow.power%"] = 100.0 * double(s.foeBlow[1]) / std::max(1.0, double(s.foeBlow[0] + s.foeBlow[1])); m["foeBlow.bash%"] = 100.0 * double(s.foeBlow[2]) / all; }
+          if (g_hitRule || g_hitMeter) for (std::size_t p = 0; p < 2; ++p) {   // HitRule.h: how the melee blows ended whose target still stood, a share of them each
+              const std::string who = p ? "party." : "foe."; double all = 0; for (const long v : s.blowEnd[p]) all += double(v); m["blow." + who + "n/f"] = all / n; m["blow." + who + "miss%"] = pct(all - double(s.blowEnd[p][0] + s.blowEnd[p][1]), all);
+              for (std::size_t k = 1; k < 6; ++k) m["blow." + who + kBlowEndName[k] + "%"] = pct(double(s.blowEnd[p][k]), all); }
           if (g_ownGuard) { m["ownGuard/f"] = double(s.ownGuards) / n;   // his own AI's guards, and the share of the melee blows a guard met, by what the man holds
               static const char* kn[6] = { "met.fol.shield%", "met.fol.2h%", "met.fol.1h%", "met.foe.shield%", "met.foe.2h%", "met.foe.1h%" }; for (std::size_t k = 0; k < 6; ++k) m[kn[k]] = pct(double(s.metG[k]), double(s.metN[k])); }
           const double up = std::max(1e-9, s.upSec);
@@ -944,6 +947,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--print-foe-ways")) { PrintFoeWayTable(); return 0; }   // FoeMix.h: the table of behaviours for a program
         else if (!std::strcmp(argv[i], "--foe-way") && i + 1 < argc) { if (!SetFoeForce(argv[++i])) return 2; }   // FoeMix.h: every foe of the run behaves so (needs foeMix=on), the only road to a held out one
         else if (!std::strcmp(argv[i], "--foe-golden") && i + 1 < argc) return FoeGolden(argv[++i]);   // FoeTest.h
+        else if (!std::strcmp(argv[i], "--hit-meter")) g_hitMeter = true;               // HitRule.h: how the melee blows ended, printed whichever rule judged them
         else if (!std::strcmp(argv[i], "--foe-meter")) g_foeMeter = true;               // ... whom the foes were on, printed whichever rule chose
         else if (!std::strcmp(argv[i], "--gear-test")) gearTest = true;   // GearTest.h (rows; exit 1 on a failed row)
         else if (!std::strcmp(argv[i], "--gear-report") && i + 1 < argc) gearReport = argv[++i];            // GearReport.h

@@ -84,6 +84,14 @@ namespace Sim {
         float fearUncarried = 1.5f;      // seconds of every fear effect his order is not carried: the engine's, with Flee and Hide denied
         float fearActs = 1.0f;           // 0: ... and he begins no attack and no hostile cast in them
         float notCarriedShare = 0.0f;    // the share of points filed that are never carried: the engine moves him as long as that order stands
+        // HitRule.h (hitRule=engine), by kind of body: a man, a beast, a large one (mass over 2). PLACEHOLDERS UNTIL F3. The turn rates are 1.25 x the rotate-in-place run speed of the movement types in Skyrim.esm
+        // (melee-hit-and-aim.md 3; NPC_1HM_MT 180, wolf 270, giant 120 degrees a second), in a blow of NPC_Attacking_MT (120): which type is current then nobody has traced. The commit shares are guesses
+        float turnMan = 225.0f, turnBeast = 300.0f, turnLarge = 150.0f;                 // degrees a second on the spot
+        float swingTurnMan = 150.0f, swingTurnBeast = 300.0f, swingTurnLarge = 150.0f;  // ... in a blow that is not committed yet
+        float commitMan = 0.5f, commitBeast = 0.5f, commitLarge = 0.5f;                 // the share of the time to the hit frame after which he turns no more
+        // RunOrders.h (runOrders): the leashed Free behind a regroup. PLACEHOLDERS until the simulator has searched them (movement-plan.md 2026-12: "a sim-derived radius")
+        float regroupFreeU = 300.0f;     // he fights as he likes this far round the point (the lab's old rule: inside 300 units the regroup is done)
+        float regroupFreeSec = 4.0f;     // ... for so long after he got there, or was last told to (the lab's old order stood 4 s)
     };
     inline Residue g_residue;
     struct ResidueRow { const char* name; float Residue::*f; float lo, hi; const char* by; };
@@ -101,6 +109,12 @@ namespace Sim {
         { "displaceU", &Residue::displaceU, 0.0f, 120.0f, "stand session" },       { "displaceDownU", &Residue::displaceDownU, 0.0f, 300.0f, "stand session" },
         { "dodgeInLeash", &Residue::dodgeInLeash, 1.0f, 1.0f, "DISASM" },          { "fearUncarried", &Residue::fearUncarried, 0.0f, 3.0f, "strict.flee" },
         { "fearActs", &Residue::fearActs, 0.0f, 1.0f, "strict.flee" },              { "notCarriedShare", &Residue::notCarriedShare, 0.0f, 0.1f, "stand session" },
+        { "turnMan", &Residue::turnMan, 150.0f, 360.0f, "F3" },                     { "turnBeast", &Residue::turnBeast, 200.0f, 450.0f, "F3" },
+        { "turnLarge", &Residue::turnLarge, 45.0f, 225.0f, "F3" },                  { "swingTurnMan", &Residue::swingTurnMan, 0.0f, 225.0f, "F3" },
+        { "swingTurnBeast", &Residue::swingTurnBeast, 0.0f, 450.0f, "F3" },         { "swingTurnLarge", &Residue::swingTurnLarge, 0.0f, 225.0f, "F3" },
+        { "commitMan", &Residue::commitMan, 0.0f, 1.0f, "F3" },                     { "commitBeast", &Residue::commitBeast, 0.0f, 1.0f, "F3" },
+        { "commitLarge", &Residue::commitLarge, 0.0f, 1.0f, "F3" },
+        { "regroupFreeU", &Residue::regroupFreeU, 150.0f, 600.0f, "a search" },     { "regroupFreeSec", &Residue::regroupFreeSec, 2.0f, 10.0f, "a search" },
     };
     static_assert(sizeof(Residue) == std::size(kResidue) * sizeof(float), "every residue has its row");
     // --move-caps <strict,kite,disengage>: what the mover serves on the strict road. The default is strict,kite: H-M3's disengage (and the run of a GoTo) is a later delta.
@@ -108,7 +122,7 @@ namespace Sim {
     inline StrictCaps g_moveCaps;
     // A FORCED ARM (ModeSet.h): the subject's orders are this rule's instead of the pass's. Per fight, so arms run side by side.
     enum class Force : std::uint8_t { None = 0, Free, Stand, Kite, Disengage };
-    enum class StrictPhase : std::uint8_t { None = 0, Pending, Travelling, Standing, Returning, Blocked, Ended };
+    enum class StrictPhase : std::uint8_t { None = 0, Pending, Travelling, Standing, Returning, Blocked, Ended, Loose };   // Loose: runOrders, at the point of a kOrderLeashFree order he fights as he likes inside a radius
 
     // THE FAULT VARIANTS: one mechanism of the pass broken from outside (the pure code has no hook), so a scenario's rule is shown to test it.
     struct MoveFaultRow {
@@ -193,6 +207,7 @@ namespace Sim {
         bool walks = false;                 // the step in hand is this claim's (a leg that ends in another's step is not this claim's leg)
         std::uint32_t leg = 0; float len = 0.0f, walked = 0.0f; EQ::Vec3 from; std::vector<EQ::Vec3> via; std::uint32_t passed = 0; double walkAt = -1e9;
     };
+    enum class RunKind : std::uint8_t { None = 0, Hide, Flee, BackOff, Step, Regroup };   // RunOrders.h
     struct MoveState {
         MV::PartyPicture pic; std::vector<MoveClaim> claim;
         std::vector<MV::RayAsk> asks; std::size_t asked = 0; std::uint32_t legs = 0; double meterAt = -1e9; double winStart = 0.0, winEnd = 0.0; bool open = false;

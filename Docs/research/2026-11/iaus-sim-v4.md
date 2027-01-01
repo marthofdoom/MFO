@@ -3885,3 +3885,79 @@ Played: forced runs, one seed (21), 60 natural fights a class with the three cla
 - **With `foeMix` on:** 1 against 8 threads equal on LoreRim and Tuxborn; `--foe-way engine` equals the engine's rules on all three lists.
 - **`proof.sh` against the base `06c72012`:** 74 jobs at 1 and 8 threads, 0 differences (every rule `lab`, `foeMix` off). `--foe-golden` 0 failed. The command-line suite, `test_ship.py`, `test_tune_driver.py`, `test_mode_accept.py`, `test_gear_round.py`, `live/test_live.py` (1 skip) and the harness pass.
 - **Not run:** a full round with `foeMix` on. Its length above is computed.
+
+## 44. When a melee blow lands, and a run as an order (slice K2a, branch `feat/k2-model`, 2026-12-31)
+
+Two switches, both off: with them off every output is main's (44.5). They are there so that a step aside or a run can make a blow miss for the reason it misses in the game. The step itself is K2b.
+
+### 44.1 The hit rule (`hitRule=engine`, `HitRule.h`)
+
+Source: `Docs/research/2026-12/melee-hit-and-aim.md` (1.6.1170, read by disassembly, not seen running). Where it and `movement-plan.md` 3.4 differ, the note is followed.
+
+- **Once, at the hit frame, against the blow's own target, on live places:** the distance less both bodies' radii is inside the reach, and the blow's angle round his heading covers the target (strike angle, a half angle; 0 in the record = 35). Three dimensions; two once the heights differ by 48 and the bodies still overlap. Foe, follower, summon and player alike.
+- **A failed test has a second chance:** the first body straight along his heading, inside the ray of his weapon's kind.
+- **He turns until the blow is committed, then not at all,** at the rate of his kind of body, after a copy of the target's place that is renewed every 0.25 s. Before he may begin a blow the target is inside 0.67 of its angle: who has his man behind him turns on the spot first.
+- **Reach, attack angle, strike angle and hit time** are the attack rows' (`AttackRow`), followers read their race's (`Data::PartyRows`). A race without rows, and the built-in world: straight ahead, 35 degrees.
+- **The factor 1.2 is gone.** The engine has no slack. It stood for two things: the attacker who still follows, which is the turn now, and the clip that carries him forward, which is the lunge now: a movement before the test, from the rows a strict order had already (`lungeOut`, `lungeOutPower`, `lungeShare`). The bash's 1.1 and the bare hands' floor of 96 go with it.
+
+Against the plan: `hitArcDeg` is no row, the angles are in the attack data. MODEL: the radii (35 and 95, what the flat 70 and its +60 held), he turns the middle of the blow onto the target, a wall still stops it. Left out: MFO-B1331.
+
+### 44.2 Runs as orders (`runOrders=on`, `RunOrders.h`)
+
+Hide, flee, back-off, step and regroup are carried by the strict executor on every `--position-road`, off included: its picks, its lags (a second order waits 1.1 s), its speeds. Facing his foe he backs away at 150 units a second, not at his full run. `--move-caps strict,disengage` lets him turn and run (H-M3).
+
+- **The rows are the game's own** (`native/apmf/MoveOrderRules.h kRunRows`, read, not copied): hide, step and flee are a GoTo, the back-off a Kite; the radius he arrives at; how many blocks end the run. The plan's table had Disengage for the flee; the game's row is GoTo until H-M3.
+- **His hands:** hide and step quiet, a flee without hostile acts (his heals and draughts land), from the filing on. A back-off denies nothing; a blade swings on, unless an order stood when it began, for then the run is an order too and his swings are refused on the way (`RunAsOrder`).
+- **The place he had** is kept and filed again when the run ends, however it ends.
+- **Regroup** is a GoTo to the point beside the anchor, no attack on the way, then the leashed Free: inside 300 units he fights as he likes, for 4 s after he got there or was last told to, past 300 he is walked back. The pass's own regroup orders (`kOrderLeashFree`) are read by the same lines.
+- **Until an order is carried the engine moves him**, which can be toward the foe (MFO-B1330).
+
+### 44.3 Placeholders
+
+Until F3: `turnMan` 225, `turnBeast` 300, `turnLarge` 150, `swingTurnMan` 150, `swingTurnBeast` 300, `swingTurnLarge` 150 degrees a second, `commitMan`, `commitBeast`, `commitLarge` 0.5, and the older `lungeOut` 60, `lungeOutPower` 110, `lungeShare` 0.5, which now carry everybody. Until a search: `regroupFreeU` 300, `regroupFreeSec` 4 (MFO-B1329).
+
+### 44.4 A look, on against off
+
+Natural fights, 60 a bracket and cell, seeds 5, 6 and 7 (paired), lists' own worlds with `--ship game`. "J" here is U of those fights, J's natural half. A look with few seeds, not a judgement, and nothing was tuned on it.
+
+`hitRule` alone:
+
+| list | who | foe miss % (reach / angle, ray hits) | party miss % | win % | J | J by seed | CPU s |
+|---|---|---|---|---|---|---|---|
+| LoreRim | classless | 4.4 -> 9.1 (6.5 / 2.5, 0.4) | 7.0 -> 8.5 | 41.8 -> 41.6 | 45.5 -> 45.3 | -0.2 -0.2 -0.3 | 90.0 -> 93.3 |
+| LoreRim | archer | 4.4 -> 8.6 (6.4 / 2.2, 0.4) | 7.5 -> 6.6 | 36.2 -> 36.7 | 37.1 -> 37.8 | +1.1 +0.8 +0.3 | 23.1 -> 24.0 |
+| LoreRim | knight | 4.0 -> 8.7 (6.3 / 2.4, 0.5) | 6.5 -> 8.2 | 44.3 -> 44.0 | 50.0 -> 49.5 | -0.7 +0.1 -0.8 | 28.1 -> 29.4 |
+| Tuxborn | classless | 4.2 -> 7.8 (5.6 / 2.2, 0.2) | 5.8 -> 7.3 | 49.3 -> 49.8 | 57.7 -> 58.6 | +1.1 +0.5 +0.9 | 168.2 -> 176.2 |
+| Tuxborn | archer | 4.4 -> 7.6 (5.6 / 2.1, 0.2) | 6.2 -> 6.5 | 43.8 -> 44.5 | 49.3 -> 50.4 | +1.1 +0.8 +1.2 | 46.6 -> 47.6 |
+| Tuxborn | knight | 4.3 -> 7.8 (5.8 / 2.0, 0.2) | 5.7 -> 7.6 | 56.0 -> 56.1 | 68.4 -> 68.6 | +1.3 +0.2 -1.0 | 63.1 -> 65.3 |
+| Vanilla | classless | 5.7 -> 10.5 (7.8 / 2.7, 0.2) | 11.2 -> 10.3 | 64.4 -> 65.7 | 80.4 -> 82.2 | +2.2 +1.3 +2.0 | 136.1 -> 141.7 |
+| Vanilla | archer | 5.1 -> 9.4 (7.1 / 2.3, 0.1) | 10.1 -> 8.5 | 57.1 -> 57.9 | 69.3 -> 70.6 | +1.2 +1.1 +1.6 | 33.9 -> 35.0 |
+| Vanilla | knight | 5.2 -> 9.4 (6.9 / 2.4, 0.2) | 9.4 -> 10.8 | 70.1 -> 70.4 | 89.2 -> 89.6 | -1.4 +0.5 +2.0 | 45.6 -> 46.3 |
+
+Both, where the runs are on (`hideRoad=on --regroup-road` on both sides):
+
+| list | who | foe miss % (reach / angle, ray hits) | party miss % | win % | J | J by seed | CPU s |
+|---|---|---|---|---|---|---|---|
+| LoreRim | classless | 5.5 -> 12.0 (8.9 / 3.1, 0.5) | 6.3 -> 8.3 | 42.0 -> 42.1 | 46.0 -> 45.9 | +0.3 -0.8 +0.2 | 95.3 -> 99.1 |
+| LoreRim | archer | 5.0 -> 10.9 (8.3 / 2.6, 0.4) | 7.2 -> 6.4 | 36.7 -> 36.8 | 37.8 -> 38.1 | +0.2 +0.6 -0.1 | 24.5 -> 24.0 |
+| LoreRim | knight | 4.8 -> 11.3 (8.3 / 3.0, 0.6) | 6.3 -> 8.0 | 44.6 -> 43.7 | 50.4 -> 49.0 | -1.4 -1.2 -1.7 | 29.9 -> 28.3 |
+| Tuxborn | classless | 5.2 -> 10.6 (8.1 / 2.5, 0.2) | 5.7 -> 7.5 | 50.4 -> 50.2 | 59.5 -> 59.2 | -0.2 -0.8 +0.1 | 177.2 -> 185.3 |
+| Tuxborn | archer | 5.0 -> 9.9 (7.6 / 2.3, 0.2) | 6.2 -> 6.4 | 45.1 -> 45.5 | 51.3 -> 52.0 | +0.5 +1.2 +0.4 | 47.5 -> 48.1 |
+| Tuxborn | knight | 5.1 -> 10.9 (8.6 / 2.3, 0.2) | 5.6 -> 7.6 | 56.4 -> 55.3 | 69.3 -> 67.5 | -2.2 -1.5 -1.9 | 65.3 -> 67.7 |
+| Vanilla | classless | 6.6 -> 13.5 (10.6 / 2.9, 0.2) | 10.6 -> 10.0 | 66.0 -> 66.7 | 82.7 -> 83.7 | +0.7 +1.1 +1.1 | 142.9 -> 152.3 |
+| Vanilla | archer | 5.5 -> 11.8 (9.3 / 2.4, 0.2) | 10.0 -> 8.4 | 58.5 -> 59.5 | 71.3 -> 72.7 | +0.6 +2.9 +0.9 | 34.3 -> 37.4 |
+| Vanilla | knight | 5.8 -> 12.4 (9.7 / 2.7, 0.3) | 9.1 -> 10.9 | 71.5 -> 70.3 | 91.0 -> 89.4 | -1.3 -2.3 -1.3 | 46.4 -> 49.9 |
+
+- **The blows that miss double, 4 to 6 % to 8 to 10 %,** three quarters for the distance. That is what the 1.2 held. The angle is 2 to 3 %, as nobody steps aside yet: what it catches is somebody who walks past him.
+- **The ray** gives half a percent back on LoreRim, a fifth elsewhere.
+- **A run costs what it costs in the game.** Classless on LoreRim: he goes down on 37 % of his runs instead of 25, a run takes 1.8 s instead of 1.4, a back-off gets there in 16 % instead of 29 (Vanilla 27 from 13, 1.7 from 1.2, 20 from 31).
+- CPU for the same fights: the hit rule 2 to 5 % more, both together 5 % less to 9 % more (fights get shorter or longer, and the machine was not idle).
+- **Where a boss or a pack is on the player it gets harder, and the lunge is why.** The headline J of the knight (two seeds, scenarios in it) falls by 9 to 14 on the three lists with `hitRule`, the archer's and the classless cells' moves by -3 to +5. Played again with 400 fights a scenario, knight: the player dies in `predictive-heal` in 66 % with the lab's rule, 79 % with the engine's, 66 % without the lunge (`--residue lungeShare=0`); `knight-boss` on Vanilla 68, 74, 65 %. Faster turning changes little. The lunge's rows are a guess of the strict orders' work (60 units, 110 for a power attack, every second blow), never measured on anybody (MFO-B1329).
+
+### 44.5 Tests
+
+- **`--ship-test`**, 267 rows, 0 failed, in lab and in game mode. 45 of them are new (`HitTest.h`, `RunTest.h`) and go through `Fight::StepWorld` and the policy's own functions.
+- **50 of 50 planted faults red.** Three survived the first round and got a row, or a row that no longer reads its answer from the table under test. Each new row is red for one of them at least, but the plain "a man who stands is hit", which holds under both rules.
+- **Switches off against main `dacb6d1f`:** `proof.sh`, 74 jobs at 1 and 8 threads, measured times left out. The first run found 10 differences, all with `--position-road point` or `pinned`: a line of `MoveBounds` had gone into a comment. Put right, 0 differences.
+- **Both switches on:** 1 and 8 threads equal on LoreRim and Tuxborn.
+- **Not run:** a training round. None may run on this tree (MFO-B1291).

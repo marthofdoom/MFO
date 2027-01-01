@@ -16,6 +16,7 @@
 #include "iaus_sim/Env.h"       // SIM V4: the environment under a fight (null in v2 / v3: nothing below reads it)
 #include "iaus_sim/Move.h"      // SIM V4: the movement pass (S2). Off by default: Fight::move is null
 
+#include "iaus_sim/HitRule.h"   // when a melee blow lands, and how a body turns (hitRule)
 #include "iaus/Reach.h"
 #include "iaus/Estimate.h"    // SIM V3 `burst`: LapGross / BurstReads, the game's own pure lap maths
 #include "iaus/Reposition.h"   // batch I: the spell range, the back-off need, the hidden step (the game's own pure functions)
@@ -46,6 +47,12 @@ namespace Sim {
     inline void StrictClampDodge(const Fight& F, const Body& x, float& dx, float& dy);
     inline void StrictPushed(Fight& F, Body& x, const Body* by, bool down);
     inline double StrictThinkX(const Fight& F, const Body& x);
+    inline bool StrictLungeFree(const Fight& F, const Body& x);
+    [[nodiscard]] inline bool StrictLive(const Fight& F, const Body& x);   // ... his order is carried now
+    inline bool RunQuiet(const Fight& F, const Body& x);              // a run holds his hands (iaus_sim/RunOrders.h, runOrders)
+    inline bool RunNoSwing(const Fight& F, const Body& x);            // ... or his blade alone
+    inline bool RunBounds(const Fight& F, const Body& x, float tx, float ty, bool away);   // ... or carries him: this movement is not his own
+    inline void RunStep(Fight& F);
     inline bool EnvMeleeClear(const Fight& F, const Body& a, const Body& o);
     inline bool EnvInBlast(const Fight& F, float cx, float cy, float cz, float r, const Body& o);
 
@@ -102,7 +109,8 @@ namespace Sim {
     // g_mortalKnown: the snapshot tells IAUS which of the two it is (Snapshot::mortal); --mortal-blind hides it.
     inline bool g_followerDeath = false, g_mortalKnown = true;
     // --regroup-road: the ch.24 regroup client is modelled as existing (Snapshot::regroupRoad). MODEL: a regroup order is the
-    // oracle's own move order (3 s toward the anchor, no blows on the way), which is harsher than ch.24 (he keeps fighting).
+    // oracle's own move order (up to 4 s toward the anchor, a foe in reach is still fought). runOrders: an order the strict executor carries,
+    // no attack on the way, then the leashed Free (RunOrders.h).
     inline bool g_regroupRoad = false;
     // --roads ground,block,bash: the Harbinger capabilities of doc section 26 modelled as existing (the oracle's own extended actions).
     inline bool g_groundRoad = false, g_blockRoad = false, g_bashRoad = false;
@@ -194,6 +202,8 @@ namespace Sim {
         bool   ranLast = false;         // his last step was at the run speed (Detect.h In::running)
         double dndUntil = 0;            // --disengage-dnd: no foe may pick him until then while another valid target stands (MODEL of a variant that is not built)
         bool   corpseUsed = false;      // card G7: this corpse was raised once (a body is raised one time)
+        float  lookX = 0, lookY = 0;    // hitRule=engine: where he means to look (0, 0: nowhere yet); hx, hy follow at his turn rate (HitRule.h TurnStep)
+        struct Blow { double commitAt = 0, aimAt = 0; float angle = 0, strike = 35, aimX = 0, aimY = 0, lunge = 0; } blow;   // hitRule=engine: the blow he strikes: committed from, when his aim looks again, the record's attack and strike angle, where his aim last saw his target, how fast it carries him
         float  hx = -1, hy = 0;         // where he faces (unit). A fighter faces his combat target; without one, the way he last moved
         // ── SIM V3 (iaus-sim-v3.md). All of it is inert while its switch is off ──
         bool   perchPath = false; double climbAt = -1e9;             // height: his ledge has a way up / a follower: the last step he was on that way (the climb MODEL, Brain)
@@ -282,7 +292,8 @@ namespace Sim {
         // T2 batch S tallies of the subject (section 31)
         long   dodgeTries = 0, dodges = 0, aimCorrected = 0, blockRenewals = 0, powRefused = 0, backOffs = 0, backOffArrived = 0, steps = 0, stepArrived = 0, stepRevealed = 0;
         long   averted = 0, avertKept = 0, raises = 0, mixPowerDenied = 0, mixNormalDenied = 0, mixFloorLifted = 0, leashTurns = 0, engPower = 0, dndRuns = 0;
-        long   foeSw = 0; double foeOn[4] = {}, foeNear = 0; long foeBlow[3] = {};    // FoeAi.h FoeMeter: how often a foe changed whom he fights; seconds on the player / the subject / another follower / a summon; seconds with him in reach, blade in hand; his blows started: plain, power, bash
+        long   foeSw = 0; double foeOn[4] = {}, foeNear = 0; long foeBlow[3] = {}; long blowEnd[2][6] = {};   // [a foe's | the party's][BlowEnd]: how the melee blows ended whose target still stood
+           // FoeAi.h FoeMeter: how often a foe changed whom he fights; seconds on the player / the subject / another follower / a summon; seconds with him in reach, blade in hand; his blows started: plain, power, bash
         double guardSec = 0, feetSec = 0;
         // card G3's usefulness (section 31.9): per run of the subject, the damage he took on it and how long until no foe stood within 400 units of him
         long   runsBegun = 0, runsSafe = 0; double runDmg = 0, runSafeSec = 0, runLenSec = 0, runDmgAfter5 = 0;
@@ -434,6 +445,7 @@ namespace Sim {
         // point, 3 flee run. stanceHeld = the hide ended HIDDEN and its stance claim stands (g_stances): no new pick until a blow or a reveal.
         struct Pick { bool valid = false, flee = false; float x = 0, y = 0; double readyAt = -1e9, askedAt = -1e9; int kind = 0; std::uint32_t target = 0; };   // kind (batch I, Concealment::Kind): 0 hide, 1 flee, 2 back-off, 3 step. ONE slot per follower (MFO-B830)
         mutable Pick pick;
+        struct Run { RunKind kind = RunKind::None; double since = 0, freeAt = -1; bool ordered = false; MoveClaim hand; } run;   // runOrders: the run or regroup that has him, as an order (RunOrders.h). since: filed at; freeAt: a regroup's leashed Free counts from here; ordered: a back-off under a standing order (its swings are refused on the way)
         int    runPhase = 0 /* 4 back-off, 5 hidden step (batch I) */, hiddenReads = 0; bool stanceHeld = false, runFromOracle = false;
         int    blow = 0; double blowAt = 0;   // sneak OFF only, the blow from stealth (Concealment.cpp NoteBlow): 0 none, 1 picked, 2 seen live, 3 a shot or a cast seen live, 4 it hit. blowAt = the last lap it was live. Policy.h ServiceBlow
         double runStart = 0, runArrive = 0, runServedAt = -1; float runX = 0, runY = 0, runHp = 0, fleeLine = 0.30f; bool runServedHold = false;
@@ -569,9 +581,10 @@ namespace Sim {
             return true;
         }
         [[nodiscard]] const Weapon& MeleeOf(const Body& x) const { return x.spec->melee; }
-        [[nodiscard]] float Reach(const Body& x) const {   // hit reach in units: fCombatDistance x weapon reach, plus both bodies' radii (MODEL 70)
-            const float r = x.spec->melee.Has() ? D->rules.combatDistance * x.spec->melee.reach : std::max(96.0f, x.spec->unarmedReach);
-            return r + 70.0f + (x.spec->mass > 2.0f ? 60.0f : 0.0f);
+        [[nodiscard]] float ArmOf(const Body& x) const { return g_hitRule ? ArmReach(D->rules, *x.spec, false) : x.spec->melee.Has() ? D->rules.combatDistance * x.spec->melee.reach : std::max(96.0f, x.spec->unarmedReach); }
+        [[nodiscard]] float Reach(const Body& x, const Body* tg = nullptr, bool bash = false) const {   // hit reach in units: fCombatDistance x weapon reach, plus both bodies' radii (MODEL 70). tg, bash: read under hitRule=engine only
+            if (g_hitRule) return ArmReach(D->rules, *x.spec, bash) + HitRadius(*x.spec) + (tg ? HitRadius(*tg->spec) : kBodyRadius);
+            return ArmOf(x) + 70.0f + (x.spec->mass > 2.0f ? 60.0f : 0.0f);
         }
         // The combat style in force: a follower's is his class package for the stance his drawn weapon gives (the DLL swaps
         // it with the equip gambit); everyone else's is his record's.
@@ -602,6 +615,12 @@ namespace Sim {
 
         // ── stealth: the ENGINE's detection per (foe, follower) pair and the foe group's record of him (Detect.h) ──
         static void Face(Body& x, float tx, float ty) { const float dx = tx - x.c.x, dy = ty - x.c.y, l = std::hypot(dx, dy); if (l > 1.0f) { x.hx = dx / l; x.hy = dy / l; } }
+        // He means to look there: at once (the lab), or as fast as his body turns (HitRule.h). Face alone is for placing a man.
+        static void Look(Body& x, float tx, float ty) { if (!g_hitRule || x.airborne) { Face(x, tx, ty); return; } const float dx = tx - x.c.x, dy = ty - x.c.y, l = std::hypot(dx, dy); if (l > 1.0f) { x.lookX = dx / l; x.lookY = dy / l; } }
+        [[nodiscard]] bool LungeFree(const Body& x) const { if (!move || x.ctl < 0) return true; return StrictLungeFree(*this, x); }   // an order may tell him to strike where he stands
+        [[nodiscard]] static bool RunOn(const Fight& f, const Body& x) { return g_runOrders && x.ctl >= 0 && f.ctl[static_cast<std::size_t>(x.ctl)].run.kind != RunKind::None; }   // a run has him as an order (RunOrders.h)
+        [[nodiscard]] bool Ordered() const { return (move && g_road == Road::Strict) || g_runOrders; }   // may anybody be under a strict order
+        void Shove(Body& x, float dx, float dy) { if (env) EnvShove(*this, x, dx, dy); else if (Standable(x.c.x + dx, x.c.y + dy)) { x.c.x += dx; x.c.y += dy; IntoRoom(x, arenaR); } x.movedAt = now; }
         [[nodiscard]] static float AngleDeg(const Body& o, const Body& x) {
             const float bx = x.c.x - o.c.x, by = x.c.y - o.c.y, lb = std::hypot(bx, by); if (lb < 1.0f) return 0.0f;
             return std::acos(std::clamp((o.hx * bx + o.hy * by) / lb, -1.0f, 1.0f)) * 57.29578f;
@@ -954,7 +973,7 @@ namespace Sim {
             if (x.act == Act::Cast && x.ctl == 0 && x.actIaus && (x.hitAt >= 0 || now < x.actEnd) && g_v3.delivery) ++t.castLost;
             if (x.stream.live) EndStream(x, true);
             x.act = Act::None; x.hitAt = -1; x.staggerUntil = now + sec; x.actEnd = now + sec; x.blockUntil = 0; if (!recoil) x.staggerEnd = now + sec; CutShort(x, x.actEnd);
-            if (move && x.ctl >= 0 && g_road == Road::Strict) StrictPushed(*this, x, by, false);
+            if (Ordered() && x.ctl >= 0) StrictPushed(*this, x, by, false);
         }
         // Chocolate Poise, HitEventHandler::RecalculateStagger: the poise damage of one weapon hit. A weapon: lerp(type base, weapon
         // weight, WeightContribution) x Melee / Bow mult; a weaponless creature: physical damage x CreatureMult; a bash: the shield
@@ -1038,7 +1057,7 @@ namespace Sim {
             if (x.act != Act::Block) { x.blockUntil = now; return; }
             if (x.actIaus || (x.role == Role::Player && x.ctl < 0)) return;
             const Ctl* c = x.ctl >= 0 ? &ctl[static_cast<std::size_t>(x.ctl)] : nullptr; const Body* tg = Find(c && c->steer ? c->steer : x.c.targetId); const float* m = D->rules.ownStop;
-            if (!tg || !Up(*tg) || Dist(x, *tg) > m[0] + (m[1] - m[0]) * StyleOf(x).def + Reach(*tg)) x.blockUntil = x.actEnd = now;
+            if (!tg || !Up(*tg) || Dist(x, *tg) > m[0] + (m[1] - m[0]) * StyleOf(x).def + Reach(*tg, &x)) x.blockUntil = x.actEnd = now;
         }
         // Dynamic Follower Scaling: the multiplier on a follower's weapon hit (1 when the list has no such mod).
         [[nodiscard]] float FollowerScale() const {
@@ -1144,7 +1163,7 @@ namespace Sim {
                 if (works) { const double until = now + std::clamp<double>(s.ctrlDur, 1.0, 60.0);
                     if (g_v4.interrupt && d.act == Act::Cast && d.hitAt >= 0) { if (d.role == Role::Foe) ++t.foeCastInterrupted; else if (d.ctl == 0 && d.actIaus) ++t.castInterrupted;   // SIM V4: a control effect ends a charge in flight (5.3). Counted
                         if (!s.ctrlPar && !s.ctrlCalm) { d.act = Act::None; d.hitAt = -1; d.actEnd = now; CutShort(d, now); } }   // ... and a fear ends it too (it ran on to its release before)
-                    if (s.ctrlPar) { d.ctrlUntil = until; d.c.paralysed = true; d.act = Act::None; d.hitAt = -1; CutShort(d, now); if (move && d.ctl >= 0 && g_road == Road::Strict) StrictPushed(*this, d, &a, true); }
+                    if (s.ctrlPar) { d.ctrlUntil = until; d.c.paralysed = true; d.act = Act::None; d.hitAt = -1; CutShort(d, now); if (Ordered() && d.ctl >= 0) StrictPushed(*this, d, &a, true); }
                     else if (s.ctrlCalm) { d.ctrlUntil = until; d.calmed = true; d.act = Act::None; d.hitAt = -1; CutShort(d, now); }
                     else if (s.ctrlFrenzy) d.frenzyUntil = until;
                     else { d.fleeUntil = d.fearUntil = until; d.c.fleeing = true; } }
@@ -1218,7 +1237,13 @@ namespace Sim {
         void Move(Body& x, float tx, float ty, float speed, bool away = false, const Body* to = nullptr, const EnvPoint* point = nullptr) {
             const float dx = tx - x.c.x, dy = ty - x.c.y, d = std::hypot(dx, dy); if (d < 1e-3f && !(env && (to || point))) return;   // (SIM V4: a goal straight over or under him is still a walk)
             if (x.airborne || x.perch) return;   // SIM V3: on the wing he flies his circuit (FlightStep), on a ledge he stays on it; nothing walks him
-            if (move && x.ctl >= 0 && MoveBounds(*this, x, tx, ty, away)) return;   // S2: he holds a spot, its radius bounds his own movement
+            if (RunOn(*this, x)) { if (RunBounds(*this, x, tx, ty, away)) return; }
+            else if (move && x.ctl >= 0 && MoveBounds(*this, x, tx, ty, away)) return;   // S2: he holds a spot, its radius bounds his own movement
+            Walk(x, tx, ty, speed, away, to, point);
+        }
+        // The step itself, whoever told him to take it.
+        void Walk(Body& x, float tx, float ty, float speed, bool away = false, const Body* to = nullptr, const EnvPoint* point = nullptr) {
+            const float dx = tx - x.c.x, dy = ty - x.c.y, d = std::hypot(dx, dy); if (d < 1e-3f && !env) return;
             x.ranLast = speed >= 0.9f * x.spec->run;   // MODEL: combat movement is at the engine's RUN speed and a crouched run is still IsRunning (probe P1 logs it); a backpedal is not
             if (x.sneaking) speed *= 0.55f;   // MODEL: the sneak gait (the crouched run)
             if (env) { EnvMove(*this, x, tx, ty, speed, away, to, point); return; }   // SIM V4: along the mesh (EnvWorld.h)
@@ -1316,7 +1341,7 @@ namespace Sim {
             sh.dodged = true; if (d->ctl == 0) ++t.dodges;
             const Body* a = Find(sh.src); float ux = 0, uy = 1; if (a) { const float dx = d->c.x - a->c.x, dy = d->c.y - a->c.y, l = std::max(1.0f, std::hypot(dx, dy)); ux = -dy / l; uy = dx / l; }
             if (RP(*d, 12, 0.5f)) { ux = -ux; uy = -uy; }
-            float dgx = ux * 90.0f, dgy = uy * 90.0f; if (move && g_road == Road::Strict) StrictClampDodge(*this, *d, dgx, dgy);
+            float dgx = ux * 90.0f, dgy = uy * 90.0f; if (Ordered()) StrictClampDodge(*this, *d, dgx, dgy);
             if (env) { EnvShove(*this, *d, dgx, dgy); d->movedAt = now; d->ranLast = true; }
             else if (Standable(d->c.x + ux * 90.0f, d->c.y + uy * 90.0f)) { d->c.x += ux * 90.0f; d->c.y += uy * 90.0f; IntoRoom(*d, arenaR); d->movedAt = now; d->ranLast = true; }
             d->act = Act::None; d->hitAt = -1; d->actEnd = now + 0.4; CutShort(*d, d->actEnd);
@@ -1353,11 +1378,12 @@ namespace Sim {
             if (row && g_foeAttack && row->end > 0.0f) { const float own = row->end / std::max(0.3f, w.Has() ? w.speed : 1.0f); if (power) x.regenAt[2] += own - dur; dur = own; hf = row->hit / row->end; }
             x.winShut = x.winFree = 0; if (row && g_foeAttack && row->stop > row->shut && row->shut > 0.0f) { const double k = 1.0 / static_cast<double>(std::max(0.3f, w.Has() ? w.speed : 1.0f)); x.winShut = now + static_cast<double>(row->shut) * k; x.winFree = now + static_cast<double>(row->stop) * k; }
             if (x.role == Role::Foe) ++t.foeBlow[kind == Act::Bash ? 2 : power ? 1 : 0];
+            if (g_hitRule) BeginBlow(*this, x, tg, power, kind == Act::Bash, row, dur, hf);
             x.act = kind; x.actTarget = tg.c.id; x.hitAt = now + dur * hf; x.actEnd = now + dur; x.ownBlow = dur; x.actIaus = fromIaus; x.swingDist = Dist(x, tg);
             if (x.ctl == 0 && kind != Act::Bash) { ++t.atkStarted; NotePrio(x, tg); }   // sim batch T2: powShare% and prio% count STARTED attacks
             if (x.ctl >= 0 && kind != Act::Bash) { Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; c.atkWin[c.atkAt] = power ? 1 : 0; c.atkAt = (c.atkAt + 1) % 8; c.atkN = std::min(8, c.atkN + 1); }   // ch.18: one STARTED attack
             Action(x, w.anim == 2 ? dg.soundSilent : dg.soundNormal);   // MODEL: a dagger's detection sound level is Silent, any other swing Normal
-            if (move && x.ctl >= 0 && g_road == Road::Strict) StrictLunge(*this, x, tg, power);
+            if (move && x.ctl >= 0 && g_road == Road::Strict && !g_hitRule) StrictLunge(*this, x, tg, power);   // hitRule: everybody's, on the way to the hit frame (BeginBlow)
             // the defender may read the swing and block it (MODEL: 0.20 x defensive mult, + 0.25 with a shield). Under g_ownGuard the scripted player only: everyone else's AI asks for itself (OwnGuard)
             if (kind != Act::Bash && (!g_ownGuard || (tg.role == Role::Player && tg.ctl < 0)) && Up(tg) && !Busy(tg) && tg.spec->hasStyle && (tg.spec->shield || tg.spec->melee.Has()) && !tg.rangedMode && !tg.casterMode && tg.c.targetId == x.c.id) {
                 const float p = std::clamp(0.20f * StyleOf(tg).def + (tg.spec->shield && !LeftHeld(tg) ? 0.25f : 0.0f), 0.0f, 0.75f);
@@ -1370,7 +1396,9 @@ namespace Sim {
             if (kind == Act::Swing || kind == Act::Power || kind == Act::Bash || kind == Act::Shoot) EndInvis(x);
             Body* tg = Find(x.actTarget); if (kind != Act::Cast && kind != Act::Drink && kind != Act::Taunt && OwnAi(x)) x.hitFrameAt = now;
             if (kind == Act::Swing || kind == Act::Power || kind == Act::Bash) {
-                const bool whiff = tg && Up(*tg) && (Dist(x, *tg) > Reach(x) * 1.2f || tg->c.outOfMeleeReach || (env && !EnvMeleeClear(*this, x, *tg)));   // SIM V4: no blow lands through a wall or a closed door
+                const BlowEnd end = !tg || !Up(*tg) ? BlowEnd::Hit : g_hitRule ? HitTest(*this, x, *tg) : Dist(x, *tg) > Reach(x) * 1.2f ? BlowEnd::Reach : tg->c.outOfMeleeReach ? BlowEnd::Air : env && !EnvMeleeClear(*this, x, *tg) ? BlowEnd::Wall : BlowEnd::Hit;   // SIM V4: no blow lands through a wall or a closed door
+                if (tg && Up(*tg)) ++t.blowEnd[x.Party() ? 1 : 0][static_cast<std::size_t>(end)];
+                const bool whiff = !BlowLands(end);
                 if (tg && Up(*tg) && x.ctl >= 0 && kind != Act::Bash && g_learnReach) ctl[static_cast<std::size_t>(x.ctl)].reach.Observe(x.c.id, kReachWeapon, kReachSeedEdge, 1u, std::max(0.0f, x.swingDist - (tg->c.bodyRadius > 0.0f ? tg->c.bodyRadius : MFO::Iaus::ReachBook::kRefRadius)), !whiff);   // Fills.cpp LearnReach: one outcome, a chain of one swing, the EDGE distance at its start
                 if (whiff && x.ctl == 0 && kind == Act::Power && x.actIaus) ++t.powerWhiffs;
                 if (!tg || !Up(*tg) || whiff) return;   // whiff
@@ -1815,7 +1843,7 @@ namespace Sim {
         // going through a weapon swap, a potion and a cast (upper-body actions; StepWorld calls this for a body busy with one of them).
         // Everywhere else in the lab those three still hold the body, as before the stealth model.
         void RunMove(Body& x, const Ctl& c) {
-            if (std::hypot(c.runX - x.c.x, c.runY - x.c.y) > 40.0f) { Move(x, c.runX, c.runY, x.spec->run); Face(x, c.runX, c.runY); }
+            if (std::hypot(c.runX - x.c.x, c.runY - x.c.y) > 40.0f) { Move(x, c.runX, c.runY, x.spec->run); Look(x, c.runX, c.runY); }
             if (x.ctl == 0) t.runSec += TM::dt;
         }
         void Brain(Body& x) {
@@ -1832,31 +1860,36 @@ namespace Sim {
             // flee (a fear effect, or low health for the unconfident)
             Body* threat = nullptr; { float bd = 1e9f; for (auto& o : b) if (Up(o) && o.Party() != x.Party()) { const float d = Dist(x, o); if (d < bd) { bd = d; threat = &o; } } }
             if (!threat) return;
-            const bool barred = c && move && StrictBars(*this, x);   // a strict order beats the engine's flee
+            const bool barred = c && Ordered() && StrictBars(*this, x);   // a strict order beats the engine's flee
             const bool rule = g_foeFlee && OwnAi(x);   // FoeAi.h: strength against strength, no health threshold
             if ((!barred && (now < x.fleeUntil || (rule ? FoeFlees(*this, x) : x.c.hp < FleeBelow(x) * x.c.hpMax && now >= x.think))) || now < x.retreatUntil) {
                 if (now >= x.fleeUntil && now >= x.retreatUntil) { x.fleeUntil = rule ? now + kFoeAskSec : now + RU(x, 26, 4, 7); x.c.fleeing = true; }
                 if (rule && now >= x.fearUntil) { FoeFlight(*this, x, *threat, TM::dt); return; }   // by the rule: it has an end (FoeAi.h). A fear effect's flight stays the lab's
-                Move(x, x.c.x + (x.c.x - threat->c.x), x.c.y + (x.c.y - threat->c.y), x.spec->run, true); Face(x, x.c.x + (x.c.x - threat->c.x), x.c.y + (x.c.y - threat->c.y));
+                Move(x, x.c.x + (x.c.x - threat->c.x), x.c.y + (x.c.y - threat->c.y), x.spec->run, true); Look(x, x.c.x + (x.c.x - threat->c.x), x.c.y + (x.c.y - threat->c.y));
                 if (now < x.retreatUntil && x.ctl == 0) t.retreatSec += TM::dt;
                 return;
             }
             x.c.fleeing = false;
+            const bool run = c && RunOn(*this, x);
+            if (run) {   // RunOrders.h: his feet are StrictFeet's once the order is carried, the engine's until then; a quiet run holds his hands from the start
+                if (RunQuiet(*this, x)) { if (StrictLive(*this, x)) return; x.think = std::max(x.think, now + static_cast<double>(TM::dt)); }
+                if ((c->drawn == PostureKind::Melee || c->drawn == PostureKind::Silver) && RunNoSwing(*this, x)) return;
+            } else
             if (c && c->runPhase == 4) {   // batch I back-off (Concealment Kind::BackOff): the drive walks him to the point and DENIES NOTHING. MODEL: he
                 RunMove(x, *c);            // moves every step, and a foe already inside his swing reach is still swung at when his blade is free
                 const Body* cur = Find(c->steer ? c->steer : x.c.targetId);
-                if (!(cur && Up(*cur) && !cur->Party() && now >= x.think && (c->drawn == PostureKind::Melee || c->drawn == PostureKind::Silver) && Dist(x, *cur) <= Reach(x) * 0.9f)) return;
+                if (!(cur && Up(*cur) && !cur->Party() && now >= x.think && (c->drawn == PostureKind::Melee || c->drawn == PostureKind::Silver) && Dist(x, *cur) <= Reach(x, cur) * 0.9f)) return;
             } else
             if (c && c->runPhase) { RunMove(x, *c); return; }   // card G3: the H3 drive owns his body (ch.24 on the point + the ch.7 deny): he runs there and holds, no swing, no shot
             if (c && now < x.holdUntil) { if (x.ctl == 0) t.holdSec += TM::dt; return; }   // G2's hold row: still and quiet (ch.1 movement block + ch.7 deny)
-            if (c && now < c->moveUntil) {   // a reposition order: he goes there first (sprint = x1.5, stamina 8 / s: MODEL)
+            if (c && !run && now < c->moveUntil) {   // a reposition order: he goes there first (sprint = x1.5, stamina 8 / s: MODEL)
                 const float gd = std::hypot(c->goalX - x.c.x, c->goalY - x.c.y);
                 // A ch.24 regroup (moveFight) bounds his combat area to the anchor: outside it he walks back, but a foe already in
                 // his swing reach is still fought (MODEL of "keeps fighting the whole way"), and inside 300 units of it the order is done.
                 bool engaged = false;
-                if (c->moveFight) { if (gd <= 300.0f) c->moveUntil = 0; else if (c->drawn == PostureKind::Melee || c->drawn == PostureKind::Silver) for (const Body& o : b) if (o.role == Role::Foe && Up(o) && Dist(x, o) <= Reach(x)) { engaged = true; break; } }
+                if (c->moveFight) { if (gd <= 300.0f) c->moveUntil = 0; else if (c->drawn == PostureKind::Melee || c->drawn == PostureKind::Silver) for (const Body& o : b) if (o.role == Role::Foe && Up(o) && Dist(x, o) <= Reach(x, &o)) { engaged = true; break; } }
                 if (now < c->moveUntil && !engaged && gd > 40.0f) { const bool sp = c->sprint && x.c.sp > 5.0f; if (sp) { x.c.sp -= 8.0f * TM::dt; x.regenAt[2] = now + D->rules.delaySp; }
-                    Move(x, c->goalX, c->goalY, x.spec->run * (sp ? 1.5f : 1.0f)); Face(x, c->goalX, c->goalY); if (x.ctl == 0) t.moveOrderSec += TM::dt; return; }
+                    Move(x, c->goalX, c->goalY, x.spec->run * (sp ? 1.5f : 1.0f)); Look(x, c->goalX, c->goalY); if (x.ctl == 0) t.moveOrderSec += TM::dt; return; }
                 if (!engaged) c->moveUntil = 0;
             }
             if (c && move && MoveWalk(*this, x)) return;   // S2: the spot claim (ch.24 point + hold) walks him
@@ -1876,7 +1909,7 @@ namespace Sim {
             if (!tg) { x.foeFled = false; return; }
             if (x.c.targetId != tg->c.id) { x.c.targetId = tg->c.id; if (x.ctl == 0) ++t.tgtSwitches; }
             if (rule && x.foeFled) return;   // whom he ran from has fallen: he runs on from the next step (FoeFlees)
-            Face(x, tg->c.x, tg->c.y);   // a fighter faces his combat target (the view cone of Detect.h)
+            Look(x, tg->c.x, tg->c.y);   // a fighter faces his combat target (the view cone of Detect.h)
             const float d = Dist(x, *tg); const bool los = Sees(x, *tg); if (los && (g_foeTarget || g_foeGroup)) x.sawTargetAt = now;
             // mode: what the combat style and the kit favour at this distance
             const bool canCast = (x.ctl < 0 || engineCasts) && (x.ctl >= 0 ? !ctl[static_cast<std::size_t>(x.ctl)].build->spells.empty() && c->drawn != PostureKind::Melee && c->drawn != PostureKind::Bow && c->drawn != PostureKind::Silver : !x.spec->spells.empty());
@@ -1888,7 +1921,7 @@ namespace Sim {
             if (c && c->drawn == PostureKind::Staff && now >= x.think) {   // a drawn staff is fired by the engine AI while it has a charge
                 for (std::size_t i = 0; i < c->book.entries.size(); ++i) { const SpellEntry& e = c->book.entries[i];
                     if (e.source != SpellSource::Staff || !e.charged) continue;
-                    if (!los || (d > 2000.0f && !(move && MoveHeld(*this, x)))) { Move(x, tg->c.x, tg->c.y, x.spec->run, false, tg); return; }
+                    if (!los || (d > 2000.0f && !((move || run) && MoveHeld(*this, x)))) { Move(x, tg->c.x, tg->c.y, x.spec->run, false, tg); return; }
                     if (LofGuarded(x, c->build->spells[i])) if (const Body* blocker = LofBlocker(x, *tg, c->build->spells[i].e.areaUnits)) { StrafeFrom(x, *tg, *blocker); break; }   // SIM V3: the staff's start is refused too
                     StartCast(x, static_cast<int>(i), c->build->spells[i], tg->c.id, 0.0f, false); x.think = x.actEnd + RU(x, 28, TM::thinkMin, TM::thinkMax); return; }
             }
@@ -1914,7 +1947,7 @@ namespace Sim {
                 // distance the pick allowed (Tuning::bowWeaponRange); without one he waits.
                 const bool far = g_v3.chase && c && c->steerNoApproach && c->steer == tg->c.id;
                 if (far && !los) return;
-                const bool held = c && move && los && MoveHeld(*this, x);   // S2: he holds a place and sees the foe: he cannot close, so he shoots from there (the A3 rule above)
+                const bool held = c && (move || run) && los && MoveHeld(*this, x);   // S2: he holds a place and sees the foe: he cannot close, so he shoots from there (the A3 rule above)
                 if (!far && !held && (SightWalk(x, *tg, los) || d > r.rangedDist * 1.6f)) { if (g_t2.c8 && LeashTurn(x, c, *tg)) return; Move(x, tg->c.x, tg->c.y, x.spec->run, false, tg); return; }
                 if (BackOff(x, d, r.rangedMin, los) && st.fallback > 0.05f) { Move(x, x.c.x + (x.c.x - tg->c.x), x.c.y + (x.c.y - tg->c.y), x.spec->run * 0.55f, true, tg); }
                 if (now >= x.think) {
@@ -1935,7 +1968,7 @@ namespace Sim {
             // --foe-styles (Part C): a foe stepping back after its blow (CSCR Fallback Mult) moves away at the back-pedal speed, then re-engages
             if ((g_foeStyles || g_v3.stance) && OwnAi(x) && now < x.backUntil) { Move(x, x.c.x + (x.c.x - tg->c.x), x.c.y + (x.c.y - tg->c.y), x.spec->run * 0.55f, true); return; }
             // melee
-            const float reach = Reach(x);
+            const float reach = Reach(x, tg);
             if (const float leash = c && c->leash > 0.0f && d > reach ? LeashOf(x, *c) : 0.0f; leash > 0.0f && Dist(x, b[0]) > leash && Dist(*tg, b[0]) > leash) { if (!(env && Dist(x, b[0]) <= leash + kLeashStandU)) Move(x, b[0].c.x, b[0].c.y, x.spec->run, false, &b[0]); return; }   // ch.23: no pursuit past the leash (SIM V4: just past it he stands)
             // THE 128 APPROACH UP A LEDGE (field 11-17, scheduler/IausSource.cpp: when every foe is out of the blade's reach the offense approach is filed at the
             // touch standoff 128 on the foe's reference and the ENGINE paths it, "which is what climbs a tower"). MODEL: a ledge with a way up
@@ -1949,6 +1982,7 @@ namespace Sim {
             if (d > reach * 0.9f || tg->c.outOfMeleeReach || (env && !EnvMeleeClear(*this, x, *tg))) { if (foe && now >= x.think) x.think = now + kFoeAskSec; if (!tg->c.outOfMeleeReach) Move(x, slotX, slotY, x.spec->run, false, tg); else if (d > 400) Move(x, tg->c.x, tg->c.y, x.spec->run * 0.5f, false, tg); return; }
             if (g_foeBash && OwnAi(x) && FoeBash(*this, x, *tg, false)) return;
             if (now < x.think) { if ((slotX != tg->c.x || slotY != tg->c.y) && std::hypot(slotX - x.c.x, slotY - x.c.y) > 60.0f) Move(x, slotX, slotY, x.spec->run * 0.55f, false, tg); return; }
+            if (g_hitRule && !(g_foeAttackPick && OwnAi(x)) && !MayStart(*this, x, *tg)) return;   // he turns to him first. The engine's own pick asks the same of every blow
             const bool tgBlocking = now < tg->blockUntil, tgStag = now < tg->staggerUntil, tgCasting = tg->act == Act::Cast && tg->hitAt >= 0;
             if (foe && !FoeAttackAsk(*this, x, *tg, false)) { x.think = now + FoeAskIn(*this, x); return; }
             if (!foe && OwnGuard(x, *tg)) return;
@@ -1978,21 +2012,22 @@ namespace Sim {
         // question Q-S-1). --feet-stop never calls this.
         void Feet(Body& x) {
             Ctl& c = ctl[static_cast<std::size_t>(x.ctl)];
-            if (c.runPhase) { RunMove(x, c); return; }
+            const bool run = RunOn(*this, x); if (run) { if (StrictLive(*this, x) && c.run.hand.phase != StrictPhase::Loose) return; }   // StrictFeet moves him, whatever his hands do
+            else if (c.runPhase) { RunMove(x, c); return; }
             if (x.ctl == 0) t.feetSec += TM::dt;
             if (g_v3.sidestep && now < x.strafeUntil) { if (std::hypot(x.sgx - x.c.x, x.sgy - x.c.y) > 20.0f) Move(x, x.sgx, x.sgy, x.spec->run); return; }   // SIM V3: the side step of a held caster
             const Body* threat = nullptr; { float bd = 1e9f; for (const Body& o : b) if (Up(o) && o.Party() != x.Party()) { const float d = Dist(x, o); if (d < bd) { bd = d; threat = &o; } } }
             if (!threat) return;
-            if ((now < x.fleeUntil && !(move && StrictBars(*this, x))) || now < x.retreatUntil) {
-                Move(x, x.c.x + (x.c.x - threat->c.x), x.c.y + (x.c.y - threat->c.y), x.spec->run, true); Face(x, x.c.x + (x.c.x - threat->c.x), x.c.y + (x.c.y - threat->c.y));
+            if ((now < x.fleeUntil && !(Ordered() && StrictBars(*this, x))) || now < x.retreatUntil) {
+                Move(x, x.c.x + (x.c.x - threat->c.x), x.c.y + (x.c.y - threat->c.y), x.spec->run, true); Look(x, x.c.x + (x.c.x - threat->c.x), x.c.y + (x.c.y - threat->c.y));
                 if (now < x.retreatUntil && x.ctl == 0) t.retreatSec += TM::dt;
                 return;
             }
             if (now < x.holdUntil) return;
-            if (now < c.moveUntil) {
+            if (!run && now < c.moveUntil) {
                 const float gd = std::hypot(c.goalX - x.c.x, c.goalY - x.c.y);
                 if (c.moveFight && gd <= 300.0f) c.moveUntil = 0;
-                else if (gd > 40.0f) { Move(x, c.goalX, c.goalY, x.spec->run); Face(x, c.goalX, c.goalY); if (x.ctl == 0) t.moveOrderSec += TM::dt; return; }
+                else if (gd > 40.0f) { Move(x, c.goalX, c.goalY, x.spec->run); Look(x, c.goalX, c.goalY); if (x.ctl == 0) t.moveOrderSec += TM::dt; return; }
             }
             if (move && MoveWalk(*this, x)) return;   // S2
             const Body* tg = Find(c.steer ? c.steer : x.c.targetId); if (!tg || !Up(*tg) || tg->Party()) return;
@@ -2005,7 +2040,7 @@ namespace Sim {
                 if (SightWalk(x, *tg, los) || d > r.rangedDist * 1.6f) { if (g_t2.c8 && LeashTurn(x, &c, *tg)) return; Move(x, tg->c.x, tg->c.y, x.spec->run, false, tg); }
                 else if (BackOff(x, d, r.rangedMin, los) && StyleOf(x).fallback > 0.05f) Move(x, x.c.x + (x.c.x - tg->c.x), x.c.y + (x.c.y - tg->c.y), x.spec->run * 0.55f, true, tg);
             } else if (c.drawn != PostureKind::Staff) {   // Melee, Silver, or bare hands (Brain's hasMelee)
-                const float reach = Reach(x);
+                const float reach = Reach(x, tg);
                 if (const float leash = c.leash > 0.0f && d > reach ? LeashOf(x, c) : 0.0f; leash > 0.0f && Dist(x, b[0]) > leash && Dist(*tg, b[0]) > leash) { if (!(env && Dist(x, b[0]) <= leash + kLeashStandU)) Move(x, b[0].c.x, b[0].c.y, x.spec->run, false, &b[0]); return; }
                 if (d > reach * 0.9f && !tg->c.outOfMeleeReach) Move(x, tg->c.x, tg->c.y, x.spec->run, false, tg);
             }
@@ -2121,6 +2156,7 @@ namespace Sim {
             SetArena(); MFO_G0_STEP(*this)
             if (!commanded.empty()) CommandedStep();
             if (env && (g_road != Road::Off || g_spotMeter)) MoveStep(*this);   // S2
+            if (g_runOrders) RunStep(*this);
             if (g_v3.burst && estimates && g_fillLoss && now >= burstAt) { burstAt += TM::pump; SampleBursts(); }
             for (std::size_t i = 0; i < b.size(); ++i) {
                 Body& x = b[i]; if (!x.alive) continue;
@@ -2171,16 +2207,17 @@ namespace Sim {
             for (std::size_t i = 0; i < b.size(); ++i) { Body& x = b[i]; if (!Up(x)) continue;
                 if (Busy(x)) {
                     if (g_v3.blockdir && x.act == Act::Block && now < x.blockUntil) { const Ctl* bc = x.ctl >= 0 ? &ctl[static_cast<std::size_t>(x.ctl)] : nullptr;   // SIM V3: behind his guard he keeps facing his combat target (MODEL)
-                        if (const Body* bt = Find(bc && bc->steer ? bc->steer : x.c.targetId); bt && Up(*bt)) Face(x, bt->c.x, bt->c.y); }
+                        if (const Body* bt = Find(bc && bc->steer ? bc->steer : x.c.targetId); bt && Up(*bt)) Look(x, bt->c.x, bt->c.y); }
                     if (x.ctl >= 0 && ((now < x.actEnd && (x.act == Act::Swap || x.act == Act::Drink || x.act == Act::Cast || (g_ownGuard && x.act == Act::Block && !x.actIaus))) || x.stream.live || now < x.reDrawUntil) && now >= x.staggerUntil && now >= x.ctrlUntil) {
                         if (g_t2.feet) Feet(x);                                                           // Q-SIM-5: his feet go on under every deliberate movement
-                        else if (ctl[static_cast<std::size_t>(x.ctl)].runPhase) RunMove(x, ctl[static_cast<std::size_t>(x.ctl)]);   // --feet-stop: only a G3 run did (section 30.2)
+                        else if (ctl[static_cast<std::size_t>(x.ctl)].runPhase && !g_runOrders) RunMove(x, ctl[static_cast<std::size_t>(x.ctl)]);   // --feet-stop: only a G3 run did (section 30.2)
                     }
                     if (x.ctl == 0 && x.act == Act::Block && x.actIaus) t.guardSec += TM::dt;
                     if ((g_foeAttack || g_foeBash) && x.act == Act::Block && !x.actIaus && now < x.blockUntil && OwnAi(x)) FoeFromGuard(*this, b[i]);
                     continue; }
                 if (x.act != Act::None) { x.act = Act::None; x.c.blocking = false; } Brain(b[i]); }
-            if (move && g_road == Road::Strict) for (const Ctl& sc : ctl) { Body& sb = b[static_cast<std::size_t>(sc.body)]; if (Up(sb)) StrictFeet(*this, sb); }
+            if (Ordered()) for (const Ctl& sc : ctl) { Body& sb = b[static_cast<std::size_t>(sc.body)]; if (Up(sb)) StrictFeet(*this, sb); }
+            if (g_hitRule) for (Body& x : b) if (Up(x)) TurnStep(*this, x, TM::dt);   // HitRule.h: how far each has turned
             if (env) EnvStep(*this);
             // tallies that integrate over time
             Body& pl = Player(); bool pressed = false; bool anyFoe = false, anyParty = false;

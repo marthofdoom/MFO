@@ -146,7 +146,7 @@ namespace Sim {
         if (F.trace && x.ctl >= 0) std::fprintf(F.trace, "%7.2f  LEG %s: %s at (%.0f, %.0f, %.0f) toward (%.0f, %.0f, %.0f), corner %d of %d%s%s, hold until %.1f\n", F.now, x.c.name.c_str(), how == LegEnd::Blocked ? "BLOCKED" : how == LegEnd::Unreachable ? "UNREACHABLE" : "STUCK", x.c.x, x.c.y, x.c.z, n.goal.x, n.goal.y, n.goal.z, int(n.i), int(n.n), n.reach ? "" : " (no route to the goal)", n.away ? " (away)" : "", n.holdUntil);
         const EQ::Vec3 toward = n.i < n.n ? n.pts[n.i].p : n.goal;   // before the route is emptied
         n.n = n.i = 0; n.legOpen = false; n.away = false;
-        if (F.move && x.ctl >= 0) MoveLegEnd(F, x, how, toward);
+        if ((F.move || g_runOrders) && x.ctl >= 0) MoveLegEnd(F, x, how, toward);
     }
 
     // One step toward (qx, qy) on the TRUE mesh: the straight walk, one slide along what stopped it, the door, the bodies.

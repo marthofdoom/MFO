@@ -16,10 +16,11 @@
 // NOT CARRIED YET (Harbinger CarryOf kNot, the pick is the engine's own): refileStall, startDelay, notCarriedShare. He moves as the engine moves him, Flee and Hide
 // denied as under a fear. repointStall is the other thing: carried, one pick of standing.
 #include "iaus_sim/World.h"
+#include "iaus_sim/RunOrders.h"
 
 namespace Sim {
 
-    [[nodiscard]] inline MoveClaim* StrictClaim(Fight& F, const Body& x) { return g_road == Road::Strict && F.move && x.ctl >= 0 && static_cast<std::size_t>(x.ctl) < F.move->claim.size() ? &F.move->claim[static_cast<std::size_t>(x.ctl)] : nullptr; }
+    [[nodiscard]] inline MoveClaim* StrictClaim(Fight& F, const Body& x) { if (Fight::RunOn(F, x)) return &F.ctl[static_cast<std::size_t>(x.ctl)].run.hand; return g_road == Road::Strict && F.move && x.ctl >= 0 && static_cast<std::size_t>(x.ctl) < F.move->claim.size() ? &F.move->claim[static_cast<std::size_t>(x.ctl)] : nullptr; }
     [[nodiscard]] inline const MoveClaim* StrictClaim(const Fight& F, const Body& x) { return StrictClaim(const_cast<Fight&>(F), x); }
     [[nodiscard]] inline float StrictHash(const Fight& F, const Body& x, std::uint64_t salt) { return static_cast<float>(Fight::Mix64(F.avSeed ^ Fight::Mix64(salt ^ (static_cast<std::uint64_t>(x.c.id) << 32))) >> 40) / 16777216.0f; }
 
@@ -28,13 +29,14 @@ namespace Sim {
     // An order that is filed on this body now, and one that is carried too (a fear effect suspends it, Residue::fearUncarried).
     [[nodiscard]] inline bool StrictFiled(const Fight& F, const Body& x) {
         const MoveClaim* q = StrictClaim(F, x); if (!q || q->order.mode == MV::MoveMode::Free || q->phase == StrictPhase::Ended) return false;
+        if (Fight::RunOn(F, x)) return Fight::Up(x) && F.now >= x.retreatUntil && !x.airborne && !x.perch;   // the run IS what has his body, and its pick has judged the leash
         return !MoveBodyTaken(F, x) && !StrictLeashed(F, x, *q);
     }
     [[nodiscard]] inline bool StrictLive(const Fight& F, const Body& x) { const MoveClaim* q = StrictClaim(F, x); return q && F.now >= q->fearFree && F.now >= q->carriedAt && !q->notCarried && StrictFiled(F, x); }
     // Declared in World.h: the engine's own Flee / Hide are never picked under an order.
-    inline bool StrictBars(const Fight& F, const Body& x) { return g_road == Road::Strict && !g_moveFault->fleeWins && StrictFiled(F, x); }
+    inline bool StrictBars(const Fight& F, const Body& x) { return (g_road == Road::Strict || Fight::RunOn(F, x)) && !g_moveFault->fleeWins && StrictFiled(F, x); }
     // Declared in World.h: no attack is started (a Disengage order that travels, a fear that holds his hands).
-    inline bool StrictNoAttack(const Fight& F, const Body& x) { const MoveClaim* q = StrictClaim(F, x); if (q && F.now < q->fearFree && !(g_residue.fearActs > 0.0f) && StrictFiled(F, x)) return true; return q && q->order.mode == MV::MoveMode::Disengage && q->phase == StrictPhase::Travelling && !g_moveFault->disengageFights && StrictLive(F, x); }
+    inline bool StrictNoAttack(const Fight& F, const Body& x) { if (RunQuiet(F, x)) return true; const MoveClaim* q = StrictClaim(F, x); if (q && LeashFree(q->order) && q->phase == StrictPhase::Travelling && StrictLive(F, x)) return true; if (q && F.now < q->fearFree && !(g_residue.fearActs > 0.0f) && StrictFiled(F, x)) return true; return q && q->order.mode == MV::MoveMode::Disengage && q->phase == StrictPhase::Travelling && !g_moveFault->disengageFights && StrictLive(F, x); }
     [[nodiscard]] inline bool StrictNear(const Body& x, const EQ::Vec3& p) { return std::fabs(p.z - x.c.z) < g_envT.storeyU; }
     [[nodiscard]] inline float StrictDist(const Body& x, const MoveClaim& q) { return StrictNear(x, q.order.p) ? std::hypot(q.order.p.x - x.c.x, q.order.p.y - x.c.y) : std::max(q.order.leashR + 1.0f, std::hypot(q.order.p.x - x.c.x, q.order.p.y - x.c.y)); }
 
@@ -47,7 +49,7 @@ namespace Sim {
         if (x.ctl == 0) { ++F.t.strictOrders[static_cast<std::size_t>(o.mode)]; }
         if (!was) q.fearSeen = 0.0;   // a fear that began before the order holds it off (again)
         if (o.mode == MV::MoveMode::Free) { q.phase = StrictPhase::None; return; }
-        if (samePoint && q.phase == StrictPhase::Standing && StrictDist(x, q) <= std::max(q.stopAt, o.arriveR)) return;   // only the radii or the mode changed: the stand is not interrupted where he has arrived. Else he travels, as the point was filed anew
+        if (samePoint && (q.phase == StrictPhase::Standing || q.phase == StrictPhase::Loose) && StrictDist(x, q) <= std::max(q.stopAt, o.arriveR)) return;   // only the radii or the mode changed: the stand is not interrupted where he has arrived. Else he travels, as the point was filed anew
         const bool filed = q.filed; q.filed = true;
         q.phase = StrictPhase::Pending; q.stopAt = StrictStop(o) * StrictHash(F, x, 0xA11CEull ^ (static_cast<std::uint64_t>(o.gen) << 20));
         if (!samePoint) {   // the same point in place: what its claim waits for, it waits for
@@ -60,7 +62,7 @@ namespace Sim {
     }
     // A stream of the oracle has luck of its own (F.avSeed was reseeded): what an order in hand has drawn and not shown yet is drawn again.
     inline void StrictRedraw(Fight& F) {
-        if (g_road != Road::Strict || !F.move) return;
+        if (!F.Ordered()) return;
         for (const Ctl& c : F.ctl) { Body& x = F.b[static_cast<std::size_t>(c.body)]; MoveClaim* q = StrictClaim(F, x); if (!q || q->order.mode == MV::MoveMode::Free) continue; const std::uint64_t g = static_cast<std::uint64_t>(q->order.gen) << 20;
             if (q->carriedAt > F.now) q->notCarried = StrictHash(F, x, 0xCA44ull ^ g) < g_residue.notCarriedShare;
             if (q->blockDraw > F.now && (q->dueBlock < 0.0 || q->dueBlock == q->blockDraw) && q->phase != StrictPhase::Standing && q->phase != StrictPhase::Ended) q->dueBlock = StrictHash(F, x, 0xB10CCull ^ g) < g_residue.blockedShare ? q->blockDraw : -1.0; }
@@ -69,6 +71,7 @@ namespace Sim {
     inline bool StrictBlock(Fight& F, Body& x, MoveClaim& q) {
         if (x.ctl == 0) ++F.t.strictBlocks;
         q.phase = StrictPhase::Blocked; q.retryAt = F.now + static_cast<double>(g_residue.blockBackoff);
+        if (Fight::RunOn(F, x)) { if (++q.nBlocks < RowOf(F.ctl[static_cast<std::size_t>(x.ctl)].run.kind).maxBlocks) return false; q.phase = StrictPhase::Ended; return true; }   // MFO reads the count of a run's own blocks (MOR::ReadRun): the run has failed (Policy.h ServiceRunOnce)
         if (!(g_residue.blockTold > 0.0f)) return false;   // he holds and tries again, for ever
         if (q.nBlocks && F.now - q.blocks[0] > static_cast<double>(g_residue.blockWindow)) { std::rotate(q.blocks.begin(), q.blocks.begin() + 1, q.blocks.end()); --q.nBlocks; }
         q.blocks[q.nBlocks++] = F.now;
@@ -99,7 +102,9 @@ namespace Sim {
             const float d = StrictDist(x, *q);
             switch (q->phase) {
             case StrictPhase::Pending:   if (F.now >= q->notBefore) q->phase = d > std::max(q->stopAt, q->order.arriveR) || StrictHighOff(x, *q) ? StrictPhase::Travelling : StrictPhase::Standing; break;
-            case StrictPhase::Standing:  if (d > q->order.leashR && !g_moveFault->noReturn) { q->phase = StrictPhase::Returning; q->stopAt = StrictStop(q->order) * StrictHash(F, x, 0x4E7ull ^ static_cast<std::uint64_t>(F.now * 1000.0)); if (x.ctl == 0) ++F.t.strictDisplaced; x.nav.n = x.nav.i = 0; } break;
+            case StrictPhase::Loose:     if (d > g_residue.regroupFreeU) { q->phase = StrictPhase::Returning; q->stopAt = StrictStop(q->order); x.nav.n = x.nav.i = 0; } break;
+            case StrictPhase::Standing:  if (LeashFree(q->order)) { q->phase = StrictPhase::Loose; break; }
+                                         if (d > q->order.leashR && !g_moveFault->noReturn) { q->phase = StrictPhase::Returning; q->stopAt = StrictStop(q->order) * StrictHash(F, x, 0x4E7ull ^ static_cast<std::uint64_t>(F.now * 1000.0)); if (x.ctl == 0) ++F.t.strictDisplaced; x.nav.n = x.nav.i = 0; } break;
             case StrictPhase::Blocked:   if (F.now >= q->retryAt) { q->phase = StrictPhase::Travelling; x.nav.n = x.nav.i = 0; } break;
             default: break;
             }
@@ -108,10 +113,10 @@ namespace Sim {
 
     // His feet under an order. Called once a step, whatever his hands do (the engine's movement half is its own thread of the tree), except under a blow, which roots him.
     inline void StrictFeet(Fight& F, Body& x) {
-        MoveClaim* q = StrictClaim(F, x); if (!q || !StrictLive(F, x)) return;
+        MoveClaim* q = StrictClaim(F, x); if (!q || !StrictLive(F, x)) return; const bool run = Fight::RunOn(F, x); const Ctl& c0 = F.ctl[static_cast<std::size_t>(x.ctl)];
         if (F.now < x.staggerUntil || F.now < x.ctrlUntil || x.airborne || ((x.act == Act::Swing || x.act == Act::Power || x.act == Act::Bash) && F.now < x.actEnd)) return;
-        if (q->dueBlock > 0.0 && F.now >= q->dueBlock) { q->dueBlock = F.now + static_cast<double>(g_moveT.blockAgainSec) + static_cast<double>(g_residue.blockBackoff); if (StrictBlock(F, x, *q)) { MoveTrustLeg(F, x, TR::End::Refused, true, q->order.p); MoveRelease(F, x.ctl, "Unreachable (residue)"); } return; }
-        if (q->phase == StrictPhase::Standing && g_residue.standDrift > 0.0f) {
+        if (q->dueBlock > 0.0 && F.now >= q->dueBlock) { q->dueBlock = F.now + static_cast<double>(g_moveT.blockAgainSec) + static_cast<double>(g_residue.blockBackoff); if (StrictBlock(F, x, *q) && !run) { MoveTrustLeg(F, x, TR::End::Refused, true, q->order.p); MoveRelease(F, x.ctl, "Unreachable (residue)"); } return; }
+        if (q->phase == StrictPhase::Standing && g_residue.standDrift > 0.0f && F.env) {
             const float a = 6.2831853f * StrictHash(F, x, static_cast<std::uint64_t>(F.now / static_cast<double>(g_moveT.strictDriftSec))), tx = q->order.p.x + g_residue.standDrift * std::cos(a), ty = q->order.p.y + g_residue.standDrift * std::sin(a);
             if (std::hypot(tx - x.c.x, ty - x.c.y) > 10.0f) EnvTryStep(F, x, tx, ty, g_moveT.strictDriftX * x.spec->run * TM::dt); return; }
         if (q->phase != StrictPhase::Travelling && q->phase != StrictPhase::Returning) return;
@@ -120,24 +125,26 @@ namespace Sim {
         if (StrictNear(x, q->order.p) && StrictDist(x, *q) <= std::max(g_moveT.strictMinStopU, q->stopAt)) {
             if (StrictHighOff(x, *q)) { if (!g_moveFault->noBlock && StrictBlock(F, x, *q)) MoveRelease(F, x.ctl, "Unreachable (height)"); return; }
             q->phase = StrictPhase::Standing; q->dueBlock = -1.0;
+            if (run) { q->arrived = true; if (F.trace) std::fprintf(F.trace, "%7.2f  RUN ARRIVED %s: %s\n", F.now, x.c.name.c_str(), RowOf(c0.run.kind).name); return; }
             if (!q->arrived) { q->arrived = true; MoveTrustLeg(F, x, TR::End::Arrived, true, q->order.p); q->len = 0.0f; if (x.ctl == 0) ++F.t.spotArrived; if (F.trace) std::fprintf(F.trace, "%7.2f  ORDER ARRIVED %s\n", F.now, x.c.name.c_str()); }
             return; }
         // how fast: along the travel direction, against the foe he faces
         const Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)]; const Body* tg = F.Find(c.steer ? c.steer : x.c.targetId); float speed = x.spec->run;
-        const bool freeAim = (F.move->pic.caps.disengage || g_moveFault->gotoRuns) && (q->order.mode == MV::MoveMode::GoTo || q->order.mode == MV::MoveMode::Disengage);
+        const bool freeAim = ((run ? g_moveCaps.disengage : F.move->pic.caps.disengage) || g_moveFault->gotoRuns) && (q->order.mode == MV::MoveMode::GoTo || q->order.mode == MV::MoveMode::Disengage);
         if (q->phase == StrictPhase::Returning) speed = std::min(speed, g_residue.walkBackSpeed);
         else if (!freeAim && tg && Fight::Up(*tg) && !tg->Party() && !g_moveFault->kiteRuns) {
             EQ::Vec3 to = q->order.p; if (x.nav.i < x.nav.n) to = x.nav.pts[x.nav.i].p;
             const float dx = to.x - x.c.x, dy = to.y - x.c.y, fx = tg->c.x - x.c.x, fy = tg->c.y - x.c.y;
             const float dot = dx * fx + dy * fy, edge = g_moveT.strictAimCos * std::hypot(dx, dy) * std::hypot(fx, fy);
             if (dot < edge) speed = std::min(speed, dot < -edge ? g_residue.kiteSpeed : g_residue.strafeSpeed); }
+        if (run) { q->walks = true; F.Walk(x, q->order.p.x, q->order.p.y, speed); q->walks = false; if (freeAim) Fight::Look(x, q->order.p.x, q->order.p.y); else if (RunQuiet(F, x) && tg && Fight::Up(*tg)) Fight::Look(x, tg->c.x, tg->c.y); if (x.ctl == 0) F.t.runSec += TM::dt; return; }   // the mover finds the point's height itself
         x.ranLast = speed >= 0.9f * x.spec->run;
         if (x.sneaking) speed *= g_moveT.sneakX;
         EnvPoint pt; pt.p = q->order.p; pt.tri = q->order.tri;
         if (F.now - q->walkAt > 2.5 * static_cast<double>(TM::dt) && q->walked > 0.0f) q->len = 0.0f;
         const EQ::Vec3 from{ x.c.x, x.c.y, x.c.z }; q->walkAt = F.now; q->walks = true;
         EnvMove(F, x, q->order.p.x, q->order.p.y, speed, false, nullptr, &pt); q->walks = false;
-        if (freeAim) Fight::Face(x, q->order.p.x, q->order.p.y);
+        if (freeAim) Fight::Look(x, q->order.p.x, q->order.p.y);
         const float went = MV::Dist(from, { x.c.x, x.c.y, x.c.z }); q->walked += went;
         if (x.ctl == 0) { F.t.strictTravelSec += TM::dt; F.t.strictTravelU += static_cast<double>(went); }
         for (std::size_t i = 0; i < q->via.size(); ++i) if (!(q->passed & (1u << i)) && MV::Dist(q->via[i], { x.c.x, x.c.y, x.c.z }) < 100.0f) q->passed |= 1u << i;
@@ -153,6 +160,7 @@ namespace Sim {
         if (u <= 1.0f) return;
         EnvShove(F, x, dx / l * u, dy / l * u); x.movedAt = F.now; if (x.ctl == 0) ++F.t.strictLunges;
     }
+    inline bool StrictLungeFree(const Fight& F, const Body& x) { return !StrictLive(F, x) || !(StrictClaim(F, x)->order.flags & 1u); }   // kMove_AttackInPlace; hitRule's lunge (HitRule.h) asks it
     // A dodge (dx, dy) under an order ends inside the leash: the engine's own clamp.
     inline void StrictClampDodge(const Fight& F, const Body& x, float& dx, float& dy) {
         if (!StrictLive(F, x) || g_moveFault->dodgeOut) return;
@@ -165,8 +173,10 @@ namespace Sim {
     }
     inline void StrictPushed(Fight& F, Body& x, const Body* by, bool down) {   // a stagger's or a fall's own displacement (0 until it is measured)
         const float u = down ? g_residue.displaceDownU : g_residue.displaceU;
-        if (!(u > 0.0f) || !by || !StrictLive(F, x)) return;
+        if (!(u > 0.0f) || !by || !F.env || !StrictLive(F, x)) return;
         const float dx = x.c.x - by->c.x, dy = x.c.y - by->c.y, l = std::max(1.0f, std::hypot(dx, dy)); EnvShove(F, x, dx / l * u, dy / l * u);
     }
     [[nodiscard]] inline double StrictThinkX(const Fight& F, const Body& x) { const MoveClaim* q = StrictClaim(F, x); return q && (q->order.flags & 1u) && StrictLive(F, x) ? 1.0 / static_cast<double>(std::max(0.05f, g_residue.attackInPlaceRate)) : 1.0; }
+    // Declared in World.h: a run has him (runOrders). Before it is carried the engine moves him; a regroup that has arrived leaves him his own feet inside its radius.
+    inline bool RunBounds(const Fight& F, const Body& x, float tx, float ty, bool away) { const MoveClaim& q = F.ctl[static_cast<std::size_t>(x.ctl)].run.hand; return StrictLive(F, x) && (q.phase != StrictPhase::Loose || LooseBounds(x, q, tx, ty, away)); }
 }

@@ -32,7 +32,7 @@ namespace Sim {
     // The `quantity` of Fight::EventUnit, one per kind of roll, never used twice. The guard is the first (World.h OwnGuard).
     enum FoeDraw : std::uint64_t { kDrawOwnGuard = 1, kDrawAttack = 2, kDrawPickOne = 3, kDrawPickRoll = 4, kDrawBash = 5, kDrawOffBash = 6,
                                    kDrawShot = 7, kDrawBowHold = 8, kDrawSpell = 9, kDrawCast = 10, kDrawCastHold = 11, kDrawStream = 12, kDrawStreamWait = 13, kDrawNerve = 14,
-                                   kDrawWay = 15, kDrawSpread = 16 };   // foeMix: which behaviour (no body: the axis) / the spread of a score (| the candidate's id << 32)
+                                   kDrawWay = 15, kDrawSpread = 16, kDrawLunge = 17 };   // foeMix: which behaviour (no body: the axis) / the spread of a score (| the candidate's id << 32)
 
     enum class FoeMark { Read, Inferred, Model };
     inline constexpr const char* kFoeMarkName[] = { "READ", "INFERRED", "MODEL" };
@@ -265,6 +265,7 @@ namespace Sim {
     // 0x8DCD30 (50675).
     [[nodiscard]] inline float AttackWeight(float chance, bool power, bool staggered, bool tgGuards, const Style& st) { return staggered ? chance * (power ? st.powStaggered : st.atkStaggered) : power && tgGuards ? chance * st.powBlocking : chance; }
     [[nodiscard]] inline const std::vector<AttackRow>& AttacksOf(const ActorSpec& a) { return a.attacks ? *a.attacks : kAttackDefault; }
+    template <class F, class B> [[nodiscard]] const std::vector<AttackRow>& RowsOf(const F& f, const B& x);   // HitRule.h: the same, and a follower's own under that rule
     // 0x852C30 (47297). dev: where the target stands, degrees off his front, to his left (the simulator's bearings turn left, the record's angle right).
     [[nodiscard]] inline bool InStrikeCone(const Rules& r, const AttackRow& a, float dev) { return std::fabs(std::remainder(a.angle + dev, 360.0f)) <= a.strike * r.atkCone + 0.01f; }
     // Seconds from one plain or power blow of his to the next, at chance (no guard, no stagger, no bonus): how long they take on average, and the misses between. 0: he strikes none. For the strength bands (Setup.h PowerOf). Left out: the second roll of foeAttackPick (a pick that fails is a miss too) and the asks lost in a closed window, so with those rules the true time is a little longer.
@@ -280,7 +281,7 @@ namespace Sim {
     [[nodiscard]] inline bool IsKind(const AttackRow& a, BlowKind k) { return k == BlowKind::Bash ? a.bash : !a.bash && (k == BlowKind::Blow || a.power == (k == BlowKind::Power)); }
     // 0x8A28B0 (49170): draw by weight, roll the weight, on a failure take it out and draw again (what fails the cone behind that roll is left out from the start: the same shares). nullptr: none, a miss. `sure`: without the second roll (the lab has already said what kind of blow it is, this only says how long it takes).
     template <class F, class B> [[nodiscard]] const AttackRow* FoePick(const F& f, B& x, const B& tg, BlowKind kind, bool sure = false) {
-        const std::vector<AttackRow>& all = AttacksOf(*x.spec); const Style& st = f.StyleOf(x); const bool stag = FoeStaggered(f, tg), guard = FoeGuards(f, tg, x); const float dev = BearingOff(x, tg);
+        const std::vector<AttackRow>& all = RowsOf(f, x); const Style& st = f.StyleOf(x); const bool stag = FoeStaggered(f, tg), guard = FoeGuards(f, tg, x); const float dev = BearingOff(x, tg);
         std::array<std::pair<float, const AttackRow*>, 32> in; std::size_t n = 0; float sum = 0.0f;
         for (const AttackRow& a : all) { if (n == in.size() || !IsKind(a, kind) || !InStrikeCone(f.D->rules, a, dev) || ((a.power || a.bash) && a.stamina > 0.0f && !(x.c.sp > 0.0f))) continue;
             if (a.cooldown > 0.0f && !sure) { bool cool = false; for (const auto& c : x.cool) cool |= c.first == static_cast<int>(&a - all.data()) && f.now < c.second; if (cool) continue; }
@@ -303,7 +304,7 @@ namespace Sim {
         const bool on = f.now < tg.actEnd, pow = on && tg.act == A::Power; const float m = BashMult(r, st, FoeRecoils(f, tg), pow, pow || (on && tg.act == A::Swing), FoeGuards(f, tg, x));
         const float p = guards ? BashChance(r, st.def, m) : OffBashChance(r, FoeOff(f, x, tg), m);
         if (!(p >= f.EventUnit(x, guards ? kDrawBash : kDrawOffBash, x.foeAsks++)) || !(p > 0.0f)) return false;
-        const float own = f.Reach(x) - (x.spec->melee.Has() ? r.combatDistance * x.spec->melee.reach : std::max(96.0f, x.spec->unarmedReach));   // the two radii inside Reach
+        const float own = f.Reach(x, &tg) - f.ArmOf(x);   // the two radii inside Reach
         if (F::Dist(x, tg) > (r.bashReach + own) * 0.9f || FoeBarred(f, x, tg)) return false;
         const AttackRow* a = FoePick(f, x, tg, BlowKind::Bash); if (!a) return false;
         x.act = A::None; x.c.blocking = false; x.blockUntil = f.now; f.StartSwing(x, tg, A::Bash, false, a); x.think = std::max(x.think, x.actEnd); return true; }
@@ -313,12 +314,13 @@ namespace Sim {
         if (g_foeAttackPick) { row = FoePick(f, x, tg, BlowKind::Blow); if (!row) { x.think = f.now + FoeAskIn(f, x); return false; } kind = row->power ? A::Power : A::Swing; }
         else if (g_foeAttack) { row = FoePick(f, x, tg, kind == A::Power ? BlowKind::Power : BlowKind::Plain, true); if (!row) row = FoePick(f, x, tg, BlowKind::Blow, true); }   // a race without a blow of that kind: as long as the one it has
         return true; }
+    template <class F, class B> [[nodiscard]] bool MayStart(const F& f, const B& x, const B& tg);   // HitRule.h
     // Behind his own guard the attack tree and the block tree go on: he may bash or strike out of it.
     template <class F, class B> void FoeFromGuard(F& f, B& x) {
         B* tg = f.Find(x.c.targetId); if (!tg || !F::Up(*tg) || f.now < x.staggerUntil || f.now < x.ctrlUntil) return;
         if (g_foeBash && FoeBash(f, x, *tg, true)) return;
         if (!g_foeAttack || f.now < x.think) return;
-        x.think = f.now + FoeAskIn(f, x); if (F::Dist(x, *tg) > f.Reach(x) * 0.9f || FoeBarred(f, x, *tg) || !FoeAttackAsk(f, x, *tg, true)) return;
+        x.think = f.now + FoeAskIn(f, x); if (F::Dist(x, *tg) > f.Reach(x, tg) * 0.9f || FoeBarred(f, x, *tg) || (g_hitRule && !g_foeAttackPick && !MayStart(f, x, *tg)) || !FoeAttackAsk(f, x, *tg, true)) return;
         using A = decltype(x.act); A kind = A::Swing; const AttackRow* row = nullptr;   // foeAttackPick=lab: out of his guard a plain one (MODEL: the lab's guard never struck)
         if (!FoeBlow(f, x, *tg, kind, row)) return;
         x.act = A::None; x.c.blocking = false; x.blockUntil = f.now; f.StartSwing(x, *tg, kind, false, row); x.think = FoePace(f, x); }
@@ -332,7 +334,7 @@ namespace Sim {
     [[nodiscard]] inline float CastChance(const Rules& r, float off, bool stream) { return stream ? FoeLerp(off, r.conMin, r.conMax) : FoeLerp(off, r.ffMin, r.ffMax); }   // 0x8DC9C0 (50667) / 0x8DCAA0 (50669)
     [[nodiscard]] inline float StreamTime(const Rules& r, float off, float charge, float u) { return FoeLerp(u, r.conCastMin, FoeLerp(off, r.conCastMin, r.conCastMax)) + charge; }                             // 0x8DCAD0 (50670)
     [[nodiscard]] inline float StreamWait(const Rules& r, float off, float charge, float u) { return std::max(r.conWaitMin, FoeLerp(u, r.conWaitMin, FoeLerp(off, r.conWaitMax, r.conWaitMin)) - charge); }      // 0x8DCB30 (50671)
-    template <class F, class B> [[nodiscard]] float FoeRadii(const F& f, const B& x) { return f.Reach(x) - (x.spec->melee.Has() ? f.D->rules.combatDistance * x.spec->melee.reach : std::max(96.0f, x.spec->unarmedReach)); }   // the two bodies' radii inside Fight::Reach
+    template <class F, class B> [[nodiscard]] float FoeRadii(const F& f, const B& x) { return f.Reach(x) - f.ArmOf(x); }   // the two bodies' radii inside Fight::Reach
     template <class F, class B> [[nodiscard]] bool FoeShotAsk(const F& f, B& x, const B& tg) { return ShotChance(f.D->rules, FoeOff(f, x, tg), f.now - x.hitFrameAt) >= f.EventUnit(x, kDrawShot, x.foeAsks++); }
     template <class F, class B> [[nodiscard]] float FoeBowHold(const F& f, B& x, const B& tg) { return BowHold(f.D->rules, FoeOff(f, x, tg), F::Dist(x, tg), FoeRadii(f, x), f.EventUnit(x, kDrawBowHold, x.foeAsks++)) / FoeEager(f, x); }
     // The spell he has taken: does he start it now? Only a hostile one is rolled.
@@ -394,10 +396,10 @@ namespace Sim {
         if (!(x.fleeGo > 0.0f)) {   // 0x88B4A0 (48555)
             const float d = F::Dist(x, *tg), far = f.interior ? r.fleeIn : r.fleeOut; x.fleeX = tg->c.x; x.fleeY = tg->c.y; x.fleeGo = d + far; x.fleeFar = d; x.fleeGainAt = f.now; x.fleeHeld = 0.0f; x.hideAt = -1.0; if (d > 2.0f * far) hide(); }
         if (x.hideAt < 0.0 && std::hypot(x.c.x - x.fleeX, x.c.y - x.fleeY) >= x.fleeGo) hide();
-        if (x.hideAt >= 0.0) { f.Face(x, tg->c.x, tg->c.y); if (f.now < x.hideAsk) return; x.hideAsk = f.now + kHideLook;
+        if (x.hideAt >= 0.0) { f.Look(x, tg->c.x, tg->c.y); if (f.now < x.hideAsk) return; x.hideAsk = f.now + kHideLook;
             if (x.hurtAt > x.hideAt || F::Dist(x, *tg) - FoeRadii(f, x) < (f.Sees(x, *tg) ? r.hideSeen : r.hideBlind)) { (void)FoeBraver(f, x); x.fleeGo = 0.0f; }
             return; }
-        const float x0 = x.c.x, y0 = x.c.y, ax = 2.0f * x0 - threat.c.x, ay = 2.0f * y0 - threat.c.y; f.Move(x, ax, ay, x.spec->run, true); f.Face(x, ax, ay);
+        const float x0 = x.c.x, y0 = x.c.y, ax = 2.0f * x0 - threat.c.x, ay = 2.0f * y0 - threat.c.y; f.Move(x, ax, ay, x.spec->run, true); f.Look(x, ax, ay);
         x.fleeHeld = std::hypot(x.c.x - x0, x.c.y - y0) > 1.0f ? 0.0f : x.fleeHeld + dt; if (const float away = std::hypot(x.c.x - x.fleeX, x.c.y - x.fleeY); away > x.fleeFar + 1.0f) { x.fleeFar = away; x.fleeGainAt = f.now; }
         if (x.fleeHeld >= 0.5f || f.now - x.fleeGainAt >= kFleeNoGain) { if (FoeBraver(f, x)) hide(); else x.fleeGo = 0.0f; } }
 
