@@ -32,10 +32,10 @@ namespace Sim {
         // ── each run keeps the executor's speed, with --position-road off ──
         float full = 0; { Body *me, *foe; auto F = scene(me, foe); full = me->spec->run; }
         for (const RunKind k : { RunKind::Hide, RunKind::Flee, RunKind::BackOff, RunKind::Step }) {
-            const RunLook lab = run(k, false), ord = run(k, true); const RunRow r = RowOf(k);
+            const RunLook lab = run(k, false), ord = run(k, true); const RunRow r = RowOf(k); const bool quiet = k != RunKind::BackOff;   // said here again on purpose: the row under test must not be its own judge
             std::printf("      (%s: %.0f units a second as it was, %.0f as an order, first step after %.2f s, there after %.1f s, %d blows on the way)\n", r.name, lab.top, ord.top, ord.first, ord.over, ord.blows);
-            row((std::string("runs as orders: ") + r.name + ": he backs away from the foe he faces at the executor's speed, with the position road off; it was his full run").c_str(), near(lab.top, full, 2) && near(ord.top, g_residue.kiteSpeed, 2) && ord.over > 0 && (!r.quiet || ord.first <= static_cast<double>(g_residue.selectorLag) + 0.1) && ord.mode == r.mode);
-            row((std::string("... ") + r.name + (r.quiet ? ": he begins no blow at the foe beside him, and still faces him" : ": he goes on striking at the foe beside him")).c_str(), (r.quiet ? ord.blows == 0 : ord.blows > 0) && ord.facing > 0.5f); }
+            row((std::string("runs as orders: ") + r.name + ": he backs away from the foe he faces at the executor's speed, with the position road off; it was his full run").c_str(), near(lab.top, full, 2) && near(ord.top, g_residue.kiteSpeed, 2) && ord.over > 0 && (!quiet || ord.first <= static_cast<double>(g_residue.selectorLag) + 0.1) && ord.mode == (quiet ? MV::MoveMode::GoTo : MV::MoveMode::Kite));
+            row((std::string("... ") + r.name + (quiet ? ": he begins no blow at the foe beside him, and still faces him" : ": he goes on striking at the foe beside him")).c_str(), (quiet ? ord.blows == 0 : ord.blows > 0) && ord.facing > 0.5f); }
         row("... toward the foe and past him he goes at his full run", near(run(RunKind::Flee, true, 700).top, full, 2));
         {   g_moveCaps.disengage = true; const RunLook f = run(RunKind::Flee, true), b = run(RunKind::BackOff, true); g_moveCaps = StrictCaps{};
             row("... once Harbinger lets him turn away (--move-caps disengage) a flee is a full run with his back to the foe; a back-off still faces him", near(f.top, full, 2) && f.facing < -0.5f && near(b.top, g_residue.kiteSpeed, 2) && b.facing > 0.5f); }
