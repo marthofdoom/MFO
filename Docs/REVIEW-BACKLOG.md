@@ -6226,3 +6226,57 @@ Measured is the gap (hm1), not what the body does in it.
 READ (`melee-hit-and-aim.md`): the aim's copy at the player is 0.1 s old, not 0.25; a rotating attack ignores its attack angle and the extract does not say which attacks are; the actor's scale; the sweep perk; clips with several hit frames; the ray
 hurts nobody who stands in it by chance. A wall or a locked door still stops a blow, which the engine's own pick does not ask.
 **OPEN.**
+
+### MFO-B1332 SEV-3 BEFORE K2b. A regroup picked during a back-off takes the run over
+Raised by the Opus review of feat/k2-model e824664a (its F1), verbatim:
+SEV-3 RAN. RunOrders.h:69 RunRegroup (from Policy.h:475) does not look at Ctl::runPhase. A back-off (runPhase 4) does not skip the scan, and KGenerate.h:626 bars a regroup on a flee only, so
+  a regroup can be picked on a back-off. Then run.kind = Regroup while runPhase stays 4. The BACK-OFF's ends (5 s cap, 90 units of the OLD point, Policy.h:371-375) end the regroup through EndShortRun -> RunOver
+  (scene: 4.3 s after the pick, 1644 units from its point; the regroup's own cap is 10 s). If the regroup ends first (moveUntil, blocks) runPhase 4 is left with run.kind None: World.h Brain takes the lab's
+  RunMove, 370 units a second instead of 150, until the 5 s are over. Natural fights, 5 classes, seed 5 x 60, both switches, hideRoad, --regroup-road: LoreRim 192 of 9010 regroup calls, Vanilla 76 of 8218; the orphan
+  did not occur there (0), only in the built scene with another move given. With the switch off the back-off simply goes first.
+  FIX: in RunRegroup, runPhase != 0 -> EndShortRun first (or decline), and a RunTest row. K2b's new run kind needs the same one owner (runPhase or run.kind, not both).
+**OPEN:** first step of K2b: end the short run first, or decline; with a row.
+
+### MFO-B1333 SEV-4 WITH K2b. A blade's ordered back-off loses his face to the foe
+Raised by the Opus review of feat/k2-model e824664a (its F2), verbatim:
+SEV-4 READ. A blade's ordered back-off does not keep his face to the foe. World.h Brain returns at RunNoSwing before the Look at his target; StrictFeet's run branch looks only for freeAim or RunQuiet, and a back-off is neither.
+  His heading stays what it was when the order took over, though the row is a Kite. FIX: look at tg for every run without freeAim.
+**OPEN.**
+
+### MFO-B1334 SEV-4 WITH K2b. The facts for the sidestep leave the lunge out
+Raised by the Opus review of feat/k2-model e824664a (its F3), verbatim:
+SEV-4 READ. The facts for K2b leave the lunge out: HandReach / BlowHitSec say nothing of Blow::lunge, which carries the striker up to 60 / 110 units before the test. A step judged by HandReach is out of reach on paper and hit by
+  every second blow. FIX in K2b: a reader for what is left of it (lunge * time to hitAt; for a blow not begun share * lungeOut).
+**OPEN.** The contract says handReach is without the lunge (Snapshot.h), so the reach stays; what a blow in the air still carries its striker belongs into whether it lands (`BlowHitSec`, the point picker).
+
+### MFO-B1335 SEV-4 WITH K2b. IAUS power attacks and bashes skip MayStart
+Raised by the Opus review of feat/k2-model e824664a (its F4), verbatim:
+SEV-4 READ. A follower's power attack and bash fired by IAUS or the oracle (Policy.h:425-434, 472; Oracle.h:543) skip MayStart; only Brain and FoeFromGuard ask it. He may begin one with the foe behind him and miss for the angle, where section
+  44.1 says "before he may begin a blow the target is inside 0.67 of its angle". FIX: same ask, or say so.
+**OPEN.**
+
+### MFO-B1336 SEV-4 BEFORE THE ROUND. Foes without attack rows never strike under hitRule=engine
+Raised by the Opus review of feat/k2-model e824664a (its F5), verbatim:
+SEV-4 RAN (data). HitRule.h:40 says a race the file does not know falls back to kAttackDefault. For foes and summons it does not: AttackBook::For returns an EMPTY table, not nullptr, so RowsOf is empty and MayStart is never true. Such a foe
+  closes in and never strikes under hitRule (the lab's strikes). Melee-only specs: 16 LoreRim, 15 Tuxborn, 8 Vanilla (zzzCHShellbugRace, DragonPriestRace, ...), races whose sets are [] in the data, so perhaps right; the comment is wrong and nobody is told.
+**OPEN:** it makes some foes harmless, so it goes with K2b although the grade is SEV-4.
+
+### MFO-B1337 SEV-4 text. The lunge explains most of the knight's loss, not all
+Raised by the Opus review of feat/k2-model e824664a (its F6), verbatim:
+SEV-4 text. Section 44.4 / B1329 "the lunge is why": right for most, not all (see Q3).
+**OPEN,** with the lunge's real numbers (MFO-B1329).
+
+### MFO-B1338 SEV-5. A bash gets the weapon's ray
+Raised by the Opus review of feat/k2-model e824664a (its F7), verbatim:
+SEV-5 READ. OnRay gives a bash the weapon's ray (112 two-handed, 64 fists); the note says iActivatePickLength 150. Practically without effect: a bash's reach is longer.
+**OPEN.**
+
+### MFO-B1339 SEV-5. StrictFeet may call MoveRelease without a road
+Raised by the Opus review of feat/k2-model e824664a (its F8), verbatim:
+SEV-5 READ. StrictFeet's StrictHighOff branch calls MoveRelease (F.move->claim) without `!run`; with the road off F.move is null. Unreachable today: RunStep sets the run's height to his own each step.
+**OPEN.**
+
+### MFO-B1340 SEV-5. A blow whose target fell hits nobody
+Raised by the Opus review of feat/k2-model e824664a (its F9), verbatim:
+SEV-5 READ. B1331 omits: a striker without a resolving target takes the nearest in the cone, friends included; here a blow whose target fell hits nobody. Tally strictLunges stays 0 under hitRule.
+**OPEN.**
