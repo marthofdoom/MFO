@@ -353,7 +353,7 @@ namespace Sim {
     };
 
     // One attack of a race as one weapon plays it (RACE ATKD joined with the animation's times: tools/list_balance/extract_attacks.py). end = 0: the times are the simulator's own (World.h TM).
-    struct AttackRow { bool power = false, bash = false; float chance = 1, stagger = 0, strike = 35, cooldown = 0, stamina = 1, hit = 0, end = 0, angle = 0, shut = 0, stop = 0; };   // angle: where its target must stand, degrees off his front. end .. shut: the window in which he may start the next one; then not before stop (the simulator's own times: no such wait)
+    struct AttackRow { bool power = false, bash = false; float chance = 1, stagger = 0, strike = 35, cooldown = 0, stamina = 1, hit = 0, end = 0, angle = 0, shut = 0, stop = 0, forward = 0, right = 0; };   // forward, right: the units his clip carries him from the start of the blow to its hit frame, off the way he faces then (negative: back, left). angle: where its target must stand, degrees off his front. end .. shut: the window in which he may start the next one; then not before stop (the simulator's own times: no such wait)
     // MODEL, for the built-in world and an actor made up in code: one plain attack, one power attack, one bash, with the chances of a common human record, in the simulator's own times.
     inline const std::vector<AttackRow> kAttackDefault = { { false, false, 1.0f }, { true, false, 0.5f }, { false, true, 0.5f } };
 

@@ -54,9 +54,19 @@ def is_on(switch):
 ATTACK_RULES = ("foeAttack", "foeAttackPick", "foeBash", "hitRule")
 
 
+def _values(cfg):
+    """The switches of the game this process plays, or of the arm `cfg` (`shipped+foeAttack=engine`)."""
+    return dict(STATE["values"], **dict(x.split("=", 1) for x in (cfg or "").partition("+")[2].split(",") if "=" in x))
+
+
+def attacks_schema(cfg=None):
+    """The least attacksSchema the attack file must have: the hit rule reads the clips' movement (Load.h AttackBook asks the same)."""
+    return 4 if _values(cfg).get("hitRule") == "engine" else 3
+
+
 def reads_attacks(cfg=None):
     """Does the game this process plays (or the arm `cfg`, `shipped+foeAttack=engine`) read a list's attack file?"""
-    v = dict(STATE["values"], **dict(x.split("=", 1) for x in (cfg or "").partition("+")[2].split(",") if "=" in x))
+    v = _values(cfg)
     return any(v.get(r) == "engine" for r in ATTACK_RULES)
 
 

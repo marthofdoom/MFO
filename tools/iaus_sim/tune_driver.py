@@ -454,25 +454,26 @@ def attacks_ident(world, cfg=None):
     """Its key: a result measured on another attack file is another result. [] while no such rule plays, so no key of today moves."""
     if not shipcfg.reads_attacks(cfg):
         return []
-    need_attacks(world)
+    need_attacks(world, cfg)
     return ["attacks:" + sha(attacks_file(world))]
 
 
-def need_attacks(world):
-    if stale_attacks(attacks_file(world)):
-        raise SystemExit("%s is missing or older than attacksSchema 3: which blows a foe of %s has, and how long they take, is not known. Run tools/list_balance/extract_attacks.py for this list" % (attacks_file(world), world))
+def need_attacks(world, cfg=None):
+    need = shipcfg.attacks_schema(cfg)
+    if stale_attacks(attacks_file(world), need):
+        raise SystemExit("%s is missing or older than attacksSchema %d: which blows a foe of %s has, how long they take and how far they carry him, is not known. Run tools/list_balance/extract_attacks.py for this list" % (attacks_file(world), need, world))
 
 
 _ATTACKS = {}
 
 
-def stale_attacks(path):
+def stale_attacks(path, need=3):
     if not os.path.exists(path):
         return True
     k = (path, os.stat(path).st_mtime_ns)
     if k not in _ATTACKS:
-        _ATTACKS[k] = json.load(open(path)).get("attacksSchema", 0) < 3
-    return _ATTACKS[k]
+        _ATTACKS[k] = json.load(open(path)).get("attacksSchema", 0)
+    return _ATTACKS[k] < need
 
 
 def gear_ident(world):

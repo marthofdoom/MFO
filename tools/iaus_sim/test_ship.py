@@ -472,6 +472,8 @@ class GuardSettings(unittest.TestCase):
                 self.assertEqual((r.returncode, "older than attacksSchema 3" in r.stderr), (2, True), r.stderr[-300:])
             json.dump({"attacksSchema": 3, "races": {}, "actors": {}, "tables": []}, open(side, "w"))
             self.assertEqual(run("foeAttack=engine").returncode, 0)
+            r = run("hitRule=engine"); self.assertEqual((r.returncode, "older than attacksSchema 4" in r.stderr), (2, True), r.stderr[-300:])   # 3: before the clips' movement
+            json.dump({"attacksSchema": 4, "races": {}, "actors": {}, "tables": []}, open(side, "w")); self.assertEqual(run("hitRule=engine").returncode, 0)
 
     def test_the_mode_line_names_the_foe_rules_in_force(self):
         r = subprocess.run([SIM_BIN, "--ship-set", "foeTarget=engine,foeAttack=engine,foeAttackPick=engine,foeGroup=engine,foeBash=engine,foeRanged=engine,foeCast=engine,foeFlee=engine", "--classes", "knight", "--seeds", "1", "--fights", "1", "--no-json"], capture_output=True, text=True)

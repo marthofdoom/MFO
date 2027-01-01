@@ -3556,7 +3556,7 @@ The numbers above are the engine's defaults. Every one comes from the list's set
 
 ### 41.2 Where the attacks come from
 
-`tools/list_balance/extract_attacks.py` writes `<list>.attacks.json` beside the `.sim.json`: per race and per pair of hands the attack records whose event the animation set has, with the attack angle, the hit frame and the moment the next attack may start (`AttackWinStart`, else `attackStop`, else the length), and since schema 3 the end of that window (`AttackWinEnd`) and the stop. The program reads it only while one of the first two or the bash plays, and refuses a list without it. The built-in world has three made-up attacks, labelled so.
+`tools/list_balance/extract_attacks.py` writes `<list>.attacks.json` beside the `.sim.json`: per race and per pair of hands the attack records whose event the animation set has, with the attack angle, the hit frame and the moment the next attack may start (`AttackWinStart`, else `attackStop`, else the length), and since schema 3 the end of that window (`AttackWinEnd`) and the stop, and since schema 4 how far the clip carries him until the hit (44.6). The program reads it only while one of the first two or the bash plays, and refuses a list without it. The built-in world has three made-up attacks, labelled so.
 
 **Whose records** (READ, `0x1CC4D0` (14098), `0x442F20` (27405), `0x3BAD70` (24720)). His template's where he uses its attack data and it has some that are not its race's. Else his own: with an attack race that race's, his own record in place of the one with the same event, without one his own alone. Else his race's. 117 of 5790 actors on Vanilla then have another table than their race, 357 of 8570 on Tuxborn, 127 of 7330 on LoreRim. A template that is a leveled list counts by its first actor, and only for a placement built on that actor's race; the others keep their race's table (MODEL).
 
@@ -3961,3 +3961,31 @@ Both, where the runs are on (`hideRoad=on --regroup-road` on both sides):
 - **Switches off against main `dacb6d1f`:** `proof.sh`, 74 jobs at 1 and 8 threads, measured times left out. The first run found 10 differences, all with `--position-road point` or `pinned`: a line of `MoveBounds` had gone into a comment. Put right, 0 differences.
 - **Both switches on:** 1 and 8 threads equal on LoreRim and Tuxborn.
 - **Not run:** a training round. None may run on this tree (MFO-B1291).
+
+### 44.6 How far a blow carries him, from the clips (branch `feat/k2-lunge`, 2026-12-31)
+
+`extract_attacks.py` (attacksSchema 4) gives every attack row two more numbers, `AttackRow::forward` and `right`: the units from the start of the blow to its hit frame, off the way he faces when it starts. They are the motion block's in `animationdatasinglefile.txt`. **Nothing plays by them yet:** `HitRule.h BeginBlow` still draws `lungeOut`, `lungeOutPower` and `lungeShare` (MFO-B1329). `hitRule=engine` already refuses a file without them.
+
+**Which clip.** The first one the event has in the animation set data, the one the hit time is from.
+
+- Sprint, forward, side and back attacks have events and so clips of their own.
+- **Walking and running cannot be told.** The event of a plain swing names its standing clips only. The walking and running twins are in no event: the behaviour graph plays them by his speed. Taken is the standing clip, for everybody (MFO-B1342).
+- An NPC's own clip cannot be told either. It stands still too, but its hit frame is another (MFO-B1341).
+- Three events have a later clip that carries him elsewhere than the first (fists left, the standing power attack, the giant's club). The extractor names them.
+- A mirrored clip has the unmirrored motion in the file. Its side is turned round (INFERRED: a bear's blow to the right is its left one mirrored).
+- No attack clip of the three lists lacks a motion. One that did would be null, counted by the extractor and read as standing.
+
+**Two things about the file** (READ off the clips of one animation at several speeds). An event's time is the animation's, so the playback speed changes when the hit comes and not how far he goes. And the events count from the clip's crop start, the motion from the animation's start: the vampire lord's two power attacks go 60 and 47 units, 53 and 39 if one forgets it.
+
+| body | stands | travels (forward / right) |
+|---|---|---|
+| man, one hand | swing, power in place, bash | power forward 263, left 0 / -90, right 0 / 108, back -87; sprint 185, sprint power 279 (chance 0: nobody draws them) |
+| man, greatsword | the same | power forward 171, left 0 / -109, right 0 / 163, back -112 |
+| wolf | both bites, standing power | power 313, short 77 |
+| brown bear | both plain, standing power | power 425, short 171, side blows -50 / 85 to their side |
+| giant | | forward power 322 / 19, stomp 126, club 42 and 44, bash 84 |
+| draugr, sword | | forward power 200; the others 7 to 31 on Vanilla, 32 to 101 on LoreRim and Tuxborn |
+| skeever | | plain 42 and 50, lunges 106 and 209, power 325 |
+| frostbite spider | every chop and bite | lunge 247 |
+
+The lists are in `_agentlogs/mfo/foe-ai-scripts/attacks-cache-1231`; every older column is as it was in `attacks-cache-1230`.

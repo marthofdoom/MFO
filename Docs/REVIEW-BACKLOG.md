@@ -6215,6 +6215,7 @@ MOVT rotate-in-place run; the engine multiplies by 1.25). The rows are three kin
 `regroupFreeU` 300 and `regroupFreeSec` 4: the lab's old numbers, to be searched.
 THE LUNGE: under `hitRule=engine` everybody is carried forward by `lungeOut` 60 / `lungeOutPower` 110 / `lungeShare` 0.5, guesses of the strict orders' work that wait for the stand session (`s5-plan.md`). It is the part of the rule that moves the results most
 (a boss on the player: he dies in 79 % instead of 66 %, 66 % without it; iaus-sim-v4.md 44.4). F3 measures it, on foes too: the ground covered from the start of a blow to its hit frame, by kind of body.
+The clips' own movement is in the attack file since attacksSchema 4 (iaus-sim-v4.md 44.6). `BeginBlow` does not read it yet: next step of `feat/k2-lunge`.
 **OPEN.**
 
 ### MFO-B1330 SEV-4 Before a run's order is carried the engine moves him, and that is toward the foe
@@ -6280,3 +6281,14 @@ SEV-5 READ. StrictFeet's StrictHighOff branch calls MoveRelease (F.move->claim) 
 Raised by the Opus review of feat/k2-model e824664a (its F9), verbatim:
 SEV-5 READ. B1331 omits: a striker without a resolving target takes the nearest in the cone, friends included; here a blow whose target fell hits nobody. Tally strictLunges stays 0 under hitRule.
 **OPEN.**
+
+### MFO-B1341 SEV-4 BEFORE THE ROUND. A man's greatsword hits at 0.2 s in the attack file; his NPC clip hits at 0.8 s
+READ (the three lists' `animationdatasinglefile.txt`). `attackStart` with a greatsword names `2HM_AttackLeft` and `2HM_AttackRight`: hit frame 0.2 s, cropped at 0.333. Beside them stand `2HM_AttackLeftNPC` and `2HM_AttackRightNPC`: hit frame
+0.8 s, uncropped, in no event. With an axe or a hammer the same event names the NPC clips, 0.8 s. INFERRED by the name: an NPC with a greatsword plays his own clip. `extract_attacks.py` gives the greatsword's 0.2 s. The engine's own look-up reads the
+event's first clip too (0x8a3d30), so what the AI expects may be 0.2 while the blow lands at 0.8. In the simulator nobody has time to answer such a blow.
+**OPEN.** Cheapest check: the Deck, a bandit with a greatsword, start of the swing to the hit. Then the extractor takes the clip with NPC behind its name where the project has one.
+
+### MFO-B1342 SEV-4 WITH F3. Whether a blow is struck walking or running is not in the attack file
+READ. The running twins carry him 69 to 83 units to the hit (a sword), `2HM_RunFwdAttackLeftNPC` 140; the set data names them for no event, the behaviour graph picks by his speed. Every plain swing of a man counts as a standing one, 0 units.
+A foe who comes at a run and strikes at once is so carried too little.
+**OPEN.** To settle: the graph's own rule (`1hm_behavior.hkx`), or the Deck: speed at the start of the blow against the ground covered.

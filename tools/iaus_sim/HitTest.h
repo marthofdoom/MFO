@@ -2,6 +2,7 @@
 // iaus_sim/HitTest.h -- THE HIT RULE'S ROWS (HitRule.h). Part of `--ship-test` (ShipTest.h calls it). HOST-ONLY. Everything goes through Fight::StepWorld, so a rule nobody calls is red here too.
 // The scene: a foe at 0, 0 who looks along x, a follower before him, the player far off. Whoever is not asked stands still (held), so only the script and the rule under test move anybody.
 // TO ADD A ROW: a block here, and its planted fault in the backlog's list.
+#include "iaus_sim/Load.h"
 #include "iaus_sim/Oracle.h"
 
 #include <functional>
@@ -86,6 +87,10 @@ namespace Sim {
         {   const auto lunge = [&](float share, float dist, float& went) { g_residue.lungeShare = share; g_hitRule = 1; HitScene w = scene(150, { blow(0.5f, 1) }); arm(w); const BlowEnd e = w.Play(3, [&](HitScene& s) { if (started(s)) at(s.m(), dist, 0); }); went = std::hypot(w.f().c.x, w.f().c.y); g_residue.lungeShare = 0; return e; };
             float a = 0, b = 0, c = 0; const BlowEnd still2 = lunge(0, arms + 40, a), carried = lunge(1, arms + 40, b); (void)lunge(1, 90, c); std::printf("      (carried %.0f of %.0f units; %.0f with the man at 90)\n", b, g_residue.lungeOut, c);
             row("hit rule: a man who backs 40 units out of the reach is missed by a blow that does not carry the striker and hit by one that does (lungeOut), which stops lungeStandoffU before him", still2 == BlowEnd::Reach && a < 0.1f && carried == BlowEnd::Hit && near(b, res.lungeOut, 5) && near(c, 90 - g_moveT.lungeStandoffU, 3)); }
+
+        // ── how far his clip carries him, from the list's file (extract_attacks.py, attacksSchema 4) ──
+        {   Data X = D; AttackBook k; k.d = &X; const std::string txt = R"({"races":{"R":{"sets":[{"left":[0,99],"right":[0,99],"at":[["a",0,1,1,0,35,0,1,0.5,1,0,1,1,-86.5,108],["b",4,1,1,0,35,0,1,0.5,1,0,1,1,null,null]]}]}}})"; JP jp{ txt }; k.root = jp.val(); ActorSpec a; a.race = "R"; const std::vector<AttackRow>* v = k.For(a);
+            row("attack rows: the file's movement, forward and to his right, is the row's; a clip without one is read as standing", v && v->size() == 2 && near((*v)[0].forward, -86.5, 1e-3) && near((*v)[0].right, 108, 1e-3) && (*v)[1].forward == 0.0f && (*v)[1].right == 0.0f); }
 
         // ── who strikes does not matter: the follower's own blow, his rows, the hit time ──
         {   const auto his = [&](float hit, float strike, float foeAt, bool late, Act kind, double& hitSec, double& len) { g_hitRule = 1; Data X = D; std::vector<AttackRow> mine{ blow(hit, hit * 2, strike), blow(hit, hit * 2, strike) }; mine[1].power = true; HitScene w = scene(150, { blow(1, 2) }); still(w.f()); X.partyRows[w.m().spec->race][2] = &mine; w.F.D = &X; Body& m = w.m(); m.ctrlUntil = 0; const double t0 = w.F.now; w.F.StartSwing(m, w.f(), kind, true); hitSec = m.hitAt - t0; len = m.actEnd - t0;

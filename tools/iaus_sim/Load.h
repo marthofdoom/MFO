@@ -37,13 +37,15 @@ namespace Sim {
         if (fs["present"].yes()) { b.dfs.on = true; b.dfs.mode = static_cast<int>(fs["mode"].num(1)); b.dfs.reduction = static_cast<float>(fs["reduction"].num()) / 100.0f; }
     }
     // <list>.attacks.json beside the .sim.json (extract_attacks.py): which attacks an actor has with what it holds: his own table where he has one, else his race's. Read only while a rule that draws from it plays; then a list without one is refused.
+    // attacksSchema 3 is enough for the foe rules; the hit rule reads the clips' movement and asks for 4.
     struct AttackBook {
         J root; Data* d = nullptr; std::map<std::string, const std::vector<AttackRow>*> made;
         bool Open(Data& b, const char* simPath) {
             if (!g_foeAttack && !g_foeAttackPick && !g_foeBash && !g_hitRule) return true;
             std::string p = simPath; const std::string tail = ".sim.json"; if (p.size() > tail.size() && p.compare(p.size() - tail.size(), tail.size(), tail) == 0) p.replace(p.size() - tail.size(), tail.size(), ".attacks.json");
             std::ifstream f(p); if (f) { std::stringstream ss; ss << f.rdbuf(); const std::string txt = ss.str(); JP jp{ txt }; root = jp.val(); }
-            if (root["attacksSchema"].num(0) < 3) { std::fprintf(stderr, "%s is missing or older than attacksSchema 3: which blows a foe has on this list, and how long they take, is not known (%s). Run extract_attacks.py for this list, or play --ship legacy\n", p.c_str(), FoeLine().empty() ? "hitRule:engine" : FoeLine().c_str()); return false; }
+            const int need = g_hitRule ? 4 : 3;
+            if (root["attacksSchema"].num(0) < need) { std::fprintf(stderr, "%s is missing or older than attacksSchema %d: which blows a foe has on this list, how long they take%s, is not known (%s). Run extract_attacks.py for this list, or play --ship legacy\n", p.c_str(), need, g_hitRule ? " and how far they carry him" : "", FoeLine().empty() ? "hitRule:engine" : FoeLine().c_str()); return false; }
             d = &b; return true; }
         // His right hand (0 empty, 1 sword, 2 dagger, 3 war axe, 4 mace, 5 greatsword, 6 battle axe or hammer: Weapon::anim) and his left (as the right for two hands, 10 a shield, 0 nothing).
         const std::vector<AttackRow>* For(const ActorSpec& a) {
@@ -58,7 +60,7 @@ namespace Sim {
             for (const J& s : sets.a) if (in(s["right"], right) && in(s["left"], left)) for (const J& r : s["at"].a) {
                 const int fl = static_cast<int>(r[1].num()); if (((fl & 8) != 0) != (wantLeft && !(fl & 2)) || !seen.insert(r[0].s).second) continue;   // 8 = the left hand's: a list of its own, 0x8A3960 (49176). A bash is never his left hand's
                 AttackRow q; q.bash = fl & 2; q.power = fl & 4; const auto n = [&](std::size_t i) { return static_cast<float>(r[i].num()); };
-                q.chance = n(2); q.stagger = n(4); q.strike = n(5); q.cooldown = n(6); q.stamina = n(7); q.hit = n(8); q.end = n(9); q.angle = n(10); q.shut = n(11); q.stop = n(12); if (q.end > 0.0f) v->push_back(q); }
+                q.chance = n(2); q.stagger = n(4); q.strike = n(5); q.cooldown = n(6); q.stamina = n(7); q.hit = n(8); q.end = n(9); q.angle = n(10); q.shut = n(11); q.stop = n(12); q.forward = n(13); q.right = n(14); if (q.end > 0.0f) v->push_back(q); }
             d->attackSets.push_back(v); return made[key] = v.get(); }
     };
     // Which posture meter this world plays (Data.h g_posture), once, after its data is read. defaults: LoreRim.combatmods.json for a world that has none of its own ("" = its numbers
