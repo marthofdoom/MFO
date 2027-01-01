@@ -297,7 +297,8 @@ namespace Sim {
 
     inline bool MoveBounds(const Fight& F, const Body& x, float tx, float ty, bool away) {
         const MoveClaim& q = F.move->claim[static_cast<std::size_t>(x.ctl)];
-        if (g_road == Road::Strict) return StrictLive(F, x) && (q.phase != StrictPhase::Loose || LooseBounds(x, q, tx, ty, away));   // under an order no movement is his own if (!q.on || MoveBodyTaken(F, x)) return false;
+        if (g_road == Road::Strict) return StrictLive(F, x) && (q.phase != StrictPhase::Loose || LooseBounds(x, q, tx, ty, away));   // under an order no movement is his own
+        if (!q.on || MoveBodyTaken(F, x)) return false;
         const Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)]; if (c.leash > 0.0f && std::hypot(q.p.x - F.b[0].c.x, q.p.y - F.b[0].c.y) > F.LeashOf(x, c) + kLeashStandU) return false;
         return away || g_road == Road::Pinned || std::hypot(tx - q.p.x, ty - q.p.y) > MoveRadius();
     }

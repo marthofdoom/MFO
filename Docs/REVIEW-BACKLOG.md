@@ -6213,6 +6213,8 @@ Disengage order, a fear, a run and a regroup only.
 The base for the turn rates is what Skyrim.esm's movement types give: human one-handed, two-handed and default 180, attacking 120, bow drawn 90, wolf 270, sabre cat 240, bear 180, giant 90 to 120, troll, draugr and spider 180, dragon 34 (READ,
 MOVT rotate-in-place run; the engine multiplies by 1.25). The rows are three kinds of body, the data is per movement type: once F3 says the commitment, read the rate per race from the data instead of from three rows.
 `regroupFreeU` 300 and `regroupFreeSec` 4: the lab's old numbers, to be searched.
+THE LUNGE OF A FOE: under `hitRule=engine` everybody is carried forward by `lungeOut` / `lungeOutPower` / `lungeShare`, which were measured on a follower under a strict order. It is the part of the rule that moves the results most
+(a boss on the player: he dies in 79 % instead of 66 %, 66 % without it; iaus-sim-v4.md 44.4). F3 measures it on foes too: the ground covered from the start of a blow to its hit frame, by kind of body.
 **OPEN.**
 
 ### MFO-B1330 SEV-4 Before a run's order is carried the engine moves him, and that is toward the foe
